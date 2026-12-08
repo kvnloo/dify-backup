@@ -1,7 +1,7 @@
 import { zLicenseStatus } from '@dify/contracts/api/console/system-features/zod.gen'
 import { skipToken, useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import Cookies from 'js-cookie'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { clearOAuthRegistrationGAGuard } from '@/app/components/base/amplitude/registration-session-state'
 import { flushEndUserRegistrationBeforeHandoff } from '@/app/components/base/amplitude/registration-tracking'
@@ -132,6 +132,13 @@ function NormalForm() {
     (isEndUser && Boolean(accountInput) && accountSession.isPending) ||
     (isInviteLink && isInviteCheckLoading)
 
+  const hasRedirectedRef = useRef(false)
+  const redirectAfterLogin = useCallback(() => {
+    if (hasRedirectedRef.current) return
+    hasRedirectedRef.current = true
+    replaceLoginRedirect(resolvePostLoginRedirect(searchParams), router.replace, basePath)
+  }, [router, searchParams])
+
   useEffect(() => {
     if (isEndUser) {
       if (!accountSession.data?.logged_in || !accountCallback) return
@@ -177,7 +184,7 @@ function NormalForm() {
     }
     if (!isLoggedIn) return
 
-    replaceLoginRedirect(resolvePostLoginRedirect(searchParams), router.replace, basePath)
+    redirectAfterLogin()
   }, [
     accountSession.data,
     accountCallback,
@@ -187,6 +194,7 @@ function NormalForm() {
     isInvitationForCurrentAccount,
     isInviteLink,
     isLoggedIn,
+    redirectAfterLogin,
     router,
     searchParams,
   ])
@@ -335,6 +343,7 @@ function NormalForm() {
                 onEmailChange={setEmail}
                 isInvite={isInviteLink}
                 isEmailSetup={systemFeatures.is_email_setup}
+                onPostLoginRedirect={isEndUser ? undefined : redirectAfterLogin}
               />
             )}
             {hasEmailCodeLogin && hasEmailPasswordLogin && (

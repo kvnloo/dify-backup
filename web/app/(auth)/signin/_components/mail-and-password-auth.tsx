@@ -30,6 +30,7 @@ type MailAndPasswordAuthProps = {
   onEmailChange: (email: string) => void
   isInvite: boolean
   isEmailSetup: boolean
+  onPostLoginRedirect?: () => void
 }
 
 function hasErrorCode(error: unknown, code: string) {
@@ -41,6 +42,7 @@ export default function MailAndPasswordAuth({
   onEmailChange,
   isInvite,
   isEmailSetup,
+  onPostLoginRedirect,
 }: MailAndPasswordAuthProps) {
   const { t } = useTranslation(['login'])
   const router = useRouter()
@@ -72,6 +74,8 @@ export default function MailAndPasswordAuth({
         if (isInvite) {
           queryClient.removeQueries({ queryKey: consoleQuery.activate.check.get.key() })
           router.replace(`/signin/invite-settings?${searchParams.toString()}`)
+        } else if (onPostLoginRedirect) {
+          onPostLoginRedirect()
         } else {
           replaceLoginRedirect(resolvePostLoginRedirect(searchParams), router.replace, basePath)
         }
