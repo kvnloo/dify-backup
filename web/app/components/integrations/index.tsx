@@ -6,6 +6,7 @@ import type { DocPathWithoutLang } from '@/types/doc-paths'
 import { Button } from '@langgenius/dify-ui/button'
 import { cn } from '@langgenius/dify-ui/cn'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@langgenius/dify-ui/collapsible'
+// oxlint-disable-next-line no-restricted-imports -- Mobile integrations navigation uses a swipe-left gesture drawer.
 import {
   Drawer,
   DrawerBackdrop,
@@ -23,19 +24,19 @@ import { Suspense, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { TextLink } from '@/app/components/base/text-link'
 import { UpdateSettingDialog } from '@/app/components/header/account-setting/update-setting-dialog'
-import {
-  buildIntegrationPath,
-  buildMarketplaceUrlPathByIntegrationSection,
-  toolCategoryBySection,
-} from '@/app/components/integrations/routes'
+import { STEP_BY_STEP_TOUR_TARGETS } from '@/app/components/step-by-step-tour/target-registry'
 import { useDocLink } from '@/context/i18n'
 import { useMarketplace } from '@/features/marketplace/client'
 import useDocumentTitle from '@/hooks/use-document-title'
 import { useRouter } from '@/next/navigation'
-import { STEP_BY_STEP_TOUR_TARGETS } from '../step-by-step-tour/target-registry'
 import { getPluginCategoryBySection, useIntegrationNav } from './hooks/use-integration-nav'
 import { useIntegrationPermissions } from './hooks/use-integration-permissions'
 import { useIntegrationSection } from './hooks/use-integration-section'
+import {
+  buildIntegrationPath,
+  buildMarketplaceUrlPathByIntegrationSection,
+  toolCategoryBySection,
+} from './routes'
 import IntegrationSectionRenderer from './section-renderer'
 import { IntegrationSidebarActions, IntegrationSidebarUtilityActions } from './sidebar-actions'
 import { IntegrationSidebarNavItem } from './sidebar-nav-item'
@@ -383,7 +384,7 @@ export default function IntegrationsPage({
             </span>
           </DrawerTrigger>
           <DrawerPortal>
-            <DrawerBackdrop className="fixed" />
+            <DrawerBackdrop />
             <DrawerViewport>
               <DrawerPopup className="data-[swipe-direction=left]:w-80 data-[swipe-direction=left]:max-w-full">
                 <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
