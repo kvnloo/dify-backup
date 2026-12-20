@@ -148,7 +148,16 @@ def authorize_retrieval_records(
     dataset_ids: Sequence[str],
     session: Session,
 ) -> list[tuple[RetrievalSegments, tuple[UploadFile, ...]]]:
-    """Lock complete owners in writer order and validate attachment-hit provenance."""
+    """Lock complete owners in writer order and validate attachment-hit provenance.
+
+    Preconditions: ``session`` is bound to a readable transaction and ``tenant_id`` identifies the
+    owning workspace.
+
+    Postconditions: acquires ``FOR SHARE`` locks across the owner chain (locking ``UploadFile`` rows
+    strictly by primary key in ascending ``id`` order so MySQL InnoDB never traverses
+    ``upload_file_owner_idx`` before the clustered index) and returns only records and attachments
+    owned by ``tenant_id`` within ``dataset_ids``.
+    """
     scope = get_current_file_access_scope()
     if scope is not None and scope.tenant_id != tenant_id:
         return []
@@ -240,18 +249,21 @@ def authorize_retrieval_records(
         and document_id in valid_documents
         and valid_documents[document_id] == dataset_id
     }
+    # Lock strictly by primary key so MySQL InnoDB cannot scan
+    # upload_file_owner_idx before the clustered index and invert lock order
+    # against concurrent PK-first DELETEs during reclamation.
     uploads = (
         session.scalars(
             select(UploadFile)
-            .where(UploadFile.tenant_id == tenant_id, UploadFile.id.in_(upload_ids))
-            .order_by(UploadFile.tenant_id, UploadFile.id)
+            .where(UploadFile.id.in_(sorted(upload_ids)))
+            .order_by(UploadFile.id)
             .with_for_update(read=True)
             .execution_options(populate_existing=True)
         ).all()
         if upload_ids
         else []
     )
-    upload_by_id = {upload.id: upload for upload in uploads}
+    upload_by_id = {upload.id: upload for upload in uploads if upload.tenant_id == tenant_id}
     current_bindings = (
         session.scalars(
             select(SegmentAttachmentBinding)

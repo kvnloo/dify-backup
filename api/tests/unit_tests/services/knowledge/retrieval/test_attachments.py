@@ -751,3 +751,46 @@ def test_workflow_retrieval_releases_owned_connections_and_preserves_caller_tran
         event.remove(engine, "checkin", track_checkin)
         for session in sessions:
             session.close()
+
+
+def test_authorize_retrieval_records_locks_upload_files_by_primary_key_without_tenant_filter(
+    graph: tuple[Dataset, Document, DocumentSegment, dict[str, str]],
+    sqlite_session: Session,
+) -> None:
+    from services.knowledge.retrieval.attachments import authorize_retrieval_records
+
+    dataset, _document, segment, file_ids = graph
+    engine = sqlite_session.get_bind()
+    upload_selects: list[str] = []
+
+    def capture_upload_selects(
+        _connection: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        normalized = " ".join(statement.lower().replace('"', "").split())
+        if " from upload_files " in normalized:
+            upload_selects.append(normalized)
+
+    event.listen(engine, "before_cursor_execute", capture_upload_selects)
+    try:
+        authorized = authorize_retrieval_records(
+            [RetrievalSegments(segment=segment, score=1.0)],
+            matched_attachment_ids={segment.id: frozenset({file_ids["valid"]})},
+            tenant_id=dataset.tenant_id,
+            dataset_ids=[dataset.id],
+            session=sqlite_session,
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_upload_selects)
+
+    assert len(authorized) == 1
+    assert tuple(upload.id for upload in authorized[0][1]) == (file_ids["valid"],)
+    assert len(upload_selects) == 1
+    where_clause = upload_selects[0].split(" where ", maxsplit=1)[1]
+    assert "upload_files.id in (" in where_clause
+    assert "order by upload_files.id" in where_clause
+    assert "tenant_id" not in where_clause

@@ -43,7 +43,7 @@ from repositories.workflow.upload_file_references import get_referenced_upload_f
 from services.entities.upload_file import UploadFileReferenceCandidate
 from services.errors.file import UploadFileReferenceNotFoundError
 from services.file_adapters import build_upload_file_reclaimer
-from services.file_reference_parser import TextLinkedUploadFileId, trusted_upload_file_ids
+from services.file_reference_parser import TextFileReferenceId, TextLinkedUploadFileId, trusted_upload_file_ids
 from tests.helpers.unit.model_factories import make_app, make_conversation, make_message, make_upload_file
 
 
@@ -224,6 +224,120 @@ def test_reference_lock_tolerates_missing_text_linked_files_only(sqlite_session:
             tenant_id="tenant-1",
             upload_file_ids=(TextLinkedUploadFileId(foreign_id), foreign_id),
         )
+
+
+def test_reference_lock_uses_primary_key_lookup_without_tenant_filter_in_sql(sqlite_session: Session) -> None:
+    owned_first = "11111111-1111-4111-8111-111111111111"
+    foreign_id = "22222222-2222-4222-8222-222222222222"
+    owned_second = "33333333-3333-4333-8333-333333333333"
+    sqlite_session.add_all(
+        [
+            make_upload_file(file_id=owned_first, tenant_id="tenant-1", key="uploads/owned-1.png"),
+            make_upload_file(file_id=foreign_id, tenant_id="tenant-2", key="uploads/foreign.png"),
+            make_upload_file(file_id=owned_second, tenant_id="tenant-1", key="uploads/owned-2.png"),
+        ]
+    )
+    sqlite_session.flush()
+
+    engine = sqlite_session.get_bind()
+    upload_selects: list[str] = []
+
+    def capture_upload_selects(
+        _connection: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        normalized = " ".join(statement.lower().replace('"', "").split())
+        if " from upload_files " in normalized:
+            upload_selects.append(normalized)
+
+    event.listen(engine, "before_cursor_execute", capture_upload_selects)
+    try:
+        locked = lock_and_validate_owned_upload_files_in_session(
+            sqlite_session,
+            tenant_id="tenant-1",
+            upload_file_ids=(owned_second, owned_first),
+            optional_ids=(foreign_id,),
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_upload_selects)
+
+    assert set(locked) == {owned_first, owned_second}
+    assert len(upload_selects) == 1
+    where_clause = upload_selects[0].split(" where ", maxsplit=1)[1]
+    assert "upload_files.id in (" in where_clause
+    assert "order by upload_files.id" in where_clause
+    assert "tenant_id" not in where_clause
+
+    with pytest.raises(UploadFileReferenceNotFoundError) as required_error:
+        lock_and_validate_owned_upload_files_in_session(
+            sqlite_session,
+            tenant_id="tenant-1",
+            upload_file_ids=(owned_first, foreign_id),
+        )
+    assert required_error.value.missing_file_ids == (foreign_id,)
+
+    with pytest.raises(UploadFileReferenceNotFoundError) as text_ref_error:
+        lock_and_validate_owned_upload_files_in_session(
+            sqlite_session,
+            tenant_id="tenant-1",
+            upload_file_ids=(TextFileReferenceId(foreign_id),),
+        )
+    assert text_ref_error.value.missing_file_ids == (foreign_id,)
+
+
+def test_reclamation_lock_uses_primary_key_lookup_without_tenant_filter_in_sql(
+    sqlite_session_factory: sessionmaker[Session],
+) -> None:
+    owned_first = "11111111-1111-4111-8111-111111111111"
+    foreign_id = "22222222-2222-4222-8222-222222222222"
+    owned_second = "33333333-3333-4333-8333-333333333333"
+    with sqlite_session_factory.begin() as session:
+        session.add_all(
+            [
+                make_upload_file(file_id=owned_second, tenant_id="tenant-1", key="uploads/owned-2.png"),
+                make_upload_file(file_id=foreign_id, tenant_id="tenant-2", key="uploads/foreign.png"),
+                make_upload_file(file_id=owned_first, tenant_id="tenant-1", key="uploads/owned-1.png"),
+            ]
+        )
+
+    engine = sqlite_session_factory.kw["bind"]
+    assert isinstance(engine, Engine)
+    upload_selects: list[str] = []
+
+    def capture_upload_selects(
+        _connection: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        normalized = " ".join(statement.lower().replace('"', "").split())
+        if " from upload_files " in normalized:
+            upload_selects.append(normalized)
+
+    repository = UploadFileRepository(session_factory=sqlite_session_factory)
+    event.listen(engine, "before_cursor_execute", capture_upload_selects)
+    try:
+        with sqlite_session_factory.begin() as session:
+            locked = repository.lock_reclamation_candidates_in_session(
+                session,
+                tenant_id="tenant-1",
+                file_ids=(owned_second, foreign_id, owned_first),
+            )
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_upload_selects)
+
+    assert tuple(file.id for file in locked) == (owned_first, owned_second)
+    assert len(upload_selects) == 1
+    where_clause = upload_selects[0].split(" where ", maxsplit=1)[1]
+    assert "upload_files.id in (" in where_clause
+    assert "order by upload_files.id" in where_clause
+    assert "tenant_id" not in where_clause
 
 
 def test_orphaned_offload_and_unbound_draft_file_do_not_retain_candidate(sqlite_session: Session) -> None:

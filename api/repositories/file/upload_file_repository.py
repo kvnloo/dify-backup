@@ -65,14 +65,21 @@ def lock_and_validate_owned_upload_files_in_session(
 ) -> dict[str, UploadFile]:
     """Validate references and lock their UploadFile rows in the owner transaction.
 
-    Optional ids lock portable assets only when present in the workspace.
-    Plain IDs require a tenant UploadFile. ``TextFileReferenceId`` values from
-    execution results can also resolve to a tenant ToolFile. That lookup only
-    classifies the reference; it does not attach the tool file or authorize reads.
-    ``TextLinkedUploadFileId`` values from preview links are optional.
-    Plain IDs take precedence when an ID is supplied more than one way.
-    Return locked UploadFiles or raise ``UploadFileReferenceNotFoundError``
-    for required IDs that cannot be resolved.
+    Preconditions: ``session`` is bound to an active database transaction and ``tenant_id``
+    identifies the owning workspace. Plain IDs in ``upload_file_ids`` require a tenant-owned
+    ``UploadFile``; empty IDs are rejected. ``TextFileReferenceId`` values from execution
+    results can also resolve to a tenant ``ToolFile`` (that lookup only classifies the
+    reference and does not attach the tool file or authorize reads).
+    ``TextLinkedUploadFileId`` values from preview links and ``optional_ids`` lock portable
+    assets only when present in the workspace. Plain IDs take precedence when an ID is
+    supplied more than one way.
+
+    Postconditions: acquires ``FOR SHARE`` row locks on candidate ``UploadFile`` rows strictly
+    by primary key in ascending ``id`` order so MySQL InnoDB never traverses
+    ``upload_file_owner_idx`` before locking the clustered index, then filters ownership to
+    ``tenant_id`` in Python. Returns only tenant-owned locked ``UploadFile`` rows keyed by
+    ``id``, or raises ``UploadFileReferenceNotFoundError`` for required IDs that cannot be
+    resolved without mutating rows.
     """
 
     invalid_ids = {file_id for file_id in upload_file_ids if not file_id}
@@ -87,14 +94,17 @@ def lock_and_validate_owned_upload_files_in_session(
     ids = tuple(sorted({str(file_id) for file_id in upload_file_ids}.union(optional_ids)))
     if not ids:
         return {}
+    # Lock strictly by primary key so MySQL InnoDB cannot scan
+    # upload_file_owner_idx before the clustered index and invert lock order
+    # against concurrent PK-first DELETEs during reclamation.
     files = session.scalars(
         select(UploadFile)
-        .where(UploadFile.tenant_id == tenant_id, UploadFile.id.in_(ids))
+        .where(UploadFile.id.in_(ids))
         .order_by(UploadFile.id)
         .with_for_update(read=True)
         .execution_options(populate_existing=True)
     ).all()
-    files_by_id = {file.id: file for file in files}
+    files_by_id = {file.id: file for file in files if file.tenant_id == tenant_id}
     missing_ids = required_ids - files_by_id.keys()
     unresolved_text_ids = text_reference_ids - files_by_id.keys() - required_ids
     if unresolved_text_ids:
@@ -207,18 +217,30 @@ class UploadFileRepository:
         tenant_id: str,
         file_ids: Sequence[str],
     ) -> tuple[UploadFile, ...]:
+        """Lock candidate UploadFile rows for reclamation in deterministic primary-key order.
+
+        Preconditions: ``session`` is bound to an active database transaction and ``tenant_id``
+        identifies the owning workspace. Empty IDs in ``file_ids`` are ignored.
+
+        Postconditions: acquires ``FOR UPDATE`` row locks strictly by primary key in ascending
+        ``id`` order so MySQL InnoDB never traverses ``upload_file_owner_idx`` before locking the
+        clustered index, then filters ownership to ``tenant_id`` in Python and returns only
+        tenant-owned locked rows in ascending ``id`` order without mutating rows.
+        """
         ids = tuple(sorted({file_id for file_id in file_ids if file_id}))
         if not ids:
             return ()
-        return tuple(
-            session.scalars(
-                select(UploadFile)
-                .where(UploadFile.tenant_id == tenant_id, UploadFile.id.in_(ids))
-                .order_by(UploadFile.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            ).all()
-        )
+        # Lock strictly by primary key so MySQL InnoDB cannot scan
+        # upload_file_owner_idx before the clustered index and cause tenant-wide
+        # gap locks or lock-order inversion with concurrent PK deletes.
+        files = session.scalars(
+            select(UploadFile)
+            .where(UploadFile.id.in_(ids))
+            .order_by(UploadFile.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+        return tuple(file for file in files if file.tenant_id == tenant_id)
 
     @staticmethod
     def delete_in_session(session: Session, file: UploadFile) -> None:
