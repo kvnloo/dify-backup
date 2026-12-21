@@ -342,12 +342,18 @@ class TestSplitTextWithRegex:
 
     def test_split_with_special_regex_chars(self) -> None:
         """Test splitting with special regex characters in separator."""
-        text = "Hello.World.Test"
-        result = _split_text_with_regex(text, ".", keep_separator=False)
-        # The function escapes regex chars, so it should split correctly
-        # But empty strings are filtered, so we get the parts
-        assert len(result) >= 0  # May vary based on regex escaping
-        assert isinstance(result, list)
+        assert _split_text_with_regex("Hello.World.Test", ".", keep_separator=False) == ["Hello", "World", "Test"]
+        assert _split_text_with_regex("hello world. next", ". ", keep_separator=False) == ["hello world", "next"]
+
+    def test_recursive_splitter_escapes_regex_metacharacter_separators(self) -> None:
+        """Separators like '. ' must be matched literally, not as regex wildcards."""
+        splitter = RecursiveCharacterTextSplitter(
+            separators=[". ", " ", ""],
+            chunk_size=10,
+            chunk_overlap=0,
+            keep_separator=False,
+        )
+        assert splitter.split_text("hello world foo bar") == ["hello", "world foo", "bar"]
 
 
 class TestSplitTextOnTokens:
