@@ -47,10 +47,6 @@ A TypeScript project lists the surfaces in its `contentMappers` options and pass
 names each module offers. Importing a name from the wrong segment is therefore a type error. The
 declarations are global, so the project also needs `"moduleDetection": "auto"`.
 
-Tools on TypeScript 6 cannot run content mappers and would see `any`. Run
-`pnpm -C packages/contracts write-legacy-types` first to give them plain files in the ignored `.legacy-types` directory;
-`lint:tss` in Web does this.
-
 When a type is wrong, fix the backend schema. There is nothing to regenerate or commit.
 
 ## Reviewing contract changes

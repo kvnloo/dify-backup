@@ -5,7 +5,6 @@
   "type": "module",
   "imports": {
     "#surfaces/*": {
-      "types@<7": "./.legacy-types/*.ts",
       "types": "./surfaces/*.openapi-types"
     }
   },
@@ -31,32 +30,26 @@
       "default": "./register.ts"
     },
     "./api/console/*": {
-      "types@<7": "./.legacy-types/console-modules.d.ts",
       "types": "./surfaces/console-modules.openapi-types",
       "default": "./virtual/console/*.ts"
     },
     "./api/web/*": {
-      "types@<7": "./.legacy-types/web-modules.d.ts",
       "types": "./surfaces/web-modules.openapi-types",
       "default": "./virtual/web/*.ts"
     },
     "./api/service/*": {
-      "types@<7": "./.legacy-types/service-modules.d.ts",
       "types": "./surfaces/service-modules.openapi-types",
       "default": "./virtual/service/*.ts"
     },
     "./api/openapi/*": {
-      "types@<7": "./.legacy-types/openapi-modules.d.ts",
       "types": "./surfaces/openapi-modules.openapi-types",
       "default": "./virtual/openapi/*.ts"
     },
     "./enterprise/*": {
-      "types@<7": "./.legacy-types/enterprise-modules.d.ts",
       "types": "./surfaces/enterprise-modules.openapi-types",
       "default": "./virtual/enterprise/*.ts"
     },
     "./enterprise-app-deploy/*": {
-      "types@<7": "./.legacy-types/enterprise-app-deploy-modules.d.ts",
       "types": "./surfaces/enterprise-app-deploy-modules.openapi-types",
       "default": "./virtual/enterprise-app-deploy/*.ts"
     }
@@ -70,8 +63,7 @@
     "test": "vp test",
     "type-check": "tsrs --runExternalCode --noEmit",
     "compose:console": "node scripts/compose-console-openapi.mjs",
-    "gen-compatibility-sources": "node scripts/generate-compatibility-sources.ts",
-    "write-legacy-types": "node scripts/write-legacy-types.ts"
+    "gen-compatibility-sources": "node scripts/generate-compatibility-sources.ts"
   },
   "dependencies": {
     "@orpc/contract": "catalog:",
