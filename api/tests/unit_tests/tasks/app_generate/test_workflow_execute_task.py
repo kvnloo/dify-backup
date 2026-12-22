@@ -554,14 +554,28 @@ def test_workflow_execution_task_forwards_knowledge_retrieval(
         streaming=False,
         workflow_run_id="workflow-run-id",
     )
-    runner = create_autospec(_AppRunner, spec_set=True)
-    monkeypatch.setattr(workflow_execute_task_module, "_AppRunner", runner)
+    recorded: list[tuple[sessionmaker[Session], KnowledgeRetriever, bool]] = []
+
+    class _RecordingRunner:
+        def __init__(
+            self,
+            session_maker: sessionmaker[Session],
+            *,
+            exec_params: AppExecutionParams,
+            knowledge_retrieval: KnowledgeRetriever,
+        ) -> None:
+            _ = exec_params
+            self._session_maker = session_maker
+            self._knowledge_retrieval = knowledge_retrieval
+
+        def run(self) -> None:
+            recorded.append((self._session_maker, self._knowledge_retrieval, True))
+
+    monkeypatch.setattr(workflow_execute_task_module, "_AppRunner", _RecordingRunner)
 
     workflow_execute_task_module.workflow_based_app_execution_task.run(exec_params.model_dump_json())
 
-    assert runner.call_args.args[0] is sqlite_session_factory
-    assert runner.call_args.kwargs["knowledge_retrieval"] is knowledge_retrieval
-    runner.return_value.run.assert_called_once_with()
+    assert recorded == [(sqlite_session_factory, knowledge_retrieval, True)]
 
 
 def test_resume_execution_task_forwards_knowledge_retrieval(
@@ -569,18 +583,23 @@ def test_resume_execution_task_forwards_knowledge_retrieval(
     sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
 ) -> None:
-    resume = create_autospec(_resume_app_execution, spec_set=True)
-    monkeypatch.setattr(workflow_execute_task_module, "_resume_app_execution", resume)
+    recorded: list[tuple[dict[str, str], KnowledgeRetriever, sessionmaker[Session], bool]] = []
+
+    def _record_resume(
+        payload: dict[str, str],
+        *,
+        knowledge_retrieval: KnowledgeRetriever,
+        session_maker: sessionmaker[Session],
+        reconcile_only: bool = False,
+    ) -> None:
+        recorded.append((payload, knowledge_retrieval, session_maker, reconcile_only))
+
+    monkeypatch.setattr(workflow_execute_task_module, "_resume_app_execution", _record_resume)
     payload = {"workflow_run_id": "workflow-run-id"}
 
     workflow_execute_task_module.resume_app_execution.run(payload)
 
-    resume.assert_called_once_with(
-        payload,
-        knowledge_retrieval=knowledge_retrieval,
-        session_maker=sqlite_session_factory,
-        reconcile_only=False,
-    )
+    assert recorded == [(payload, knowledge_retrieval, sqlite_session_factory, False)]
 
 
 @pytest.mark.parametrize(
