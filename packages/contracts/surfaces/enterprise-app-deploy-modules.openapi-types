@@ -1,7 +1,7 @@
 {
   "extends": "./enterprise.source.json",
   "args": [
-    "enterprise-app-deploy",
-    "modules"
-  ]
+    "enterprise-app-deploy"
+  ],
+  "select": "modules"
 }

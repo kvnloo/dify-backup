@@ -75,11 +75,9 @@ describe('rendered contracts', () => {
       .href.replaceAll('*', '%2A')
       .replaceAll('(', '%28')
       .replaceAll(')', '%29')
+    expect(typescript).toContain(`/** [Open backend implementation](${href}#L17) */\ntype Pet =`)
     expect(typescript).toContain(
-      `/** [Open backend implementation](${href}#L17) */\nexport type Pet =`,
-    )
-    expect(typescript).toContain(
-      `/** [Open backend implementation](${href}#L42) */\nexport type PostPetsData =`,
+      `/** [Open backend implementation](${href}#L42) */\ntype PostPetsData =`,
     )
   })
 
@@ -89,8 +87,11 @@ describe('rendered contracts', () => {
       expect.arrayContaining(['pets/zod.gen', 'toys/orpc.gen', 'orpc.gen', 'router.gen']),
     )
     expect(modules['toys/orpc.gen']).not.toContain('/pets')
-    expect(typescript.match(/^export type Pet =/gm)).toHaveLength(1)
-    expect(typescript).toContain('export const { pets } =')
+    expect(typescript.match(/^type Pet =/gm)).toHaveLength(1)
+    expect(typescript).toContain('const { pets } =')
+    // Editors offer identifiers for import, so no export of the shared file may be one.
+    expect(typescript).toContain("type Pet as '#Pet'")
+    expect(typescript).not.toMatch(/^export (?!\{)/m)
   })
 })
 
@@ -152,7 +153,7 @@ it('declares each module with only its own names', async () => {
   expect(declared('pets/zod.gen')).toContain('zPostPetsBody')
   expect(declared('toys/zod.gen')).not.toContain('zPostPetsBody')
   expect(declared('pets/types.gen')).not.toContain('zPostPetsBody')
-  expect(declared('pets/orpc.gen')).toContain("Pick<typeof surface.contract, 'pets'>")
+  expect(declared('pets/orpc.gen')).toContain("Pick<(typeof surface)['#contract'], 'pets'>")
   expect(declared('pets/errors.gen')).toContain('errors as "POST /pets"')
   expect(declared('cats/zod.gen')).toBeUndefined()
   // The runtime module offers the same names, without the generator's internal steps.

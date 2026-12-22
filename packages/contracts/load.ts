@@ -40,6 +40,7 @@ const rendererFiles = [
   '../../pnpm-workspace.yaml',
   'api-documents.ts',
   'api-generation.ts',
+  'declarations.ts',
   'enterprise-generation.ts',
   'event-streams.ts',
   'load.ts',

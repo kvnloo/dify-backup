@@ -44,7 +44,8 @@ until then, reload only if the contracts differ, and are not affected by a backe
 A TypeScript project lists the surfaces in its `contentMappers` options and passes
 `--runExternalCode`; see [web/tsconfig.json](../../web/tsconfig.json). Each surface has two files:
 `<surface>.openapi-types` holds every type once, and `<surface>-modules.openapi-types` declares which
-names each module offers. Importing a name from the wrong segment is therefore a type error. The
+names each module offers. The first file exports names such as `'#Pet'`, so editors only suggest imports
+from the public modules. Importing a name from the wrong segment is therefore a type error. The
 declarations are global, so the project also needs `"moduleDetection": "auto"`.
 
 When a type is wrong, fix the backend schema. There is nothing to regenerate or commit.

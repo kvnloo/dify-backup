@@ -15,6 +15,7 @@ import {
   toKebabCase,
 } from './api-documents.ts'
 import { createApiConfig, orpcErrorMaps } from './api-generation.ts'
+import { internalName } from './declarations.ts'
 import { createEnterpriseConfig } from './enterprise-generation.ts'
 import { typedEventStreamOperationIds } from './event-streams.ts'
 
@@ -262,6 +263,7 @@ const withoutImports = (source: string) =>
 function renderTypescript(
   parts: { generated: Generated; links: Map<string, string>; exports: string[] }[],
   extra = '',
+  extraNames: string[] = [],
 ): string {
   const output = [
     "import * as z from 'zod'",
@@ -275,22 +277,30 @@ function renderTypescript(
       ...withoutImports(generated.zod),
     ]) {
       const name = declaredName(statement)
-      const text = statement.getText()
+      const text = statement.getText().replace(/^export /, '')
       if (name && seen.has(name)) {
         if (seen.get(name) !== text) throw new Error(`Contract segments disagree on ${name}`)
         continue
       }
-      if (name) seen.set(name, text)
+      if (name) {
+        seen.set(name, text)
+      }
       output.push(`${links.get(name?.replace(/^type /, '') ?? '') ?? ''}${text}`)
     }
     const body = withoutImports(generated.orpc)
       .map((statement) => statement.getText().replace(/^export /, ''))
       .join('\n')
     output.push(
-      `export const { ${exports.join(', ')} } = (() => {\n${body}\nreturn { ${exports.join(', ')} }\n})()`,
+      `const { ${exports.join(', ')} } = (() => {\n${body}\nreturn { ${exports.join(', ')} }\n})()`,
     )
   }
-  return `${output.join('\n')}\n${extra}`
+  const names = [...seen.keys(), ...parts.flatMap(({ exports }) => exports), ...extraNames]
+  const list = names
+    // A name that is also a value exports its type with it.
+    .filter((name) => !(name.startsWith('type ') && seen.has(name.slice(5))))
+    .map((name) => `${name} as ${internalName(name.replace(/^type /, ''))}`)
+    .join(', ')
+  return `${output.join('\n')}\n${extra}export { ${list} }\n`
 }
 
 const runtimeModules = (generated: Generated, prefix = '') => ({
@@ -373,7 +383,7 @@ export async function renderConsole(
         generated,
         {
           names: [name],
-          declarations: `export const contract: Pick<typeof surface.contract, '${name}'>`,
+          declarations: `export const contract: Pick<(typeof surface)[${internalName('contract')}], '${name}'>`,
         },
         `${directory}/`,
       ),
@@ -411,12 +421,13 @@ export async function renderConsole(
       parts,
       [
         "import { contract as enterprise } from '@dify/contracts/enterprise/orpc.gen'",
-        `export const contract = { ${names} }`,
-        'export const consoleRouterContract = { enterprise, ...contract }',
-        "export declare const errorLoaders: { [Segment in keyof typeof contract]?: () => Promise<Record<string, import('@orpc/contract').ErrorMap>> }",
-        'export declare const contractLoaders: { [Segment in keyof typeof contract]: () => Promise<Pick<typeof contract, Segment>> }',
+        `const contract = { ${names} }`,
+        'const consoleRouterContract = { enterprise, ...contract }',
+        "declare const errorLoaders: { [Segment in keyof typeof contract]?: () => Promise<Record<string, import('@orpc/contract').ErrorMap>> }",
+        'declare const contractLoaders: { [Segment in keyof typeof contract]: () => Promise<Pick<typeof contract, Segment>> }',
         '',
       ].join('\n'),
+      ['contract', 'consoleRouterContract', 'errorLoaders', 'contractLoaders'],
     ),
   }
 }
