@@ -5,6 +5,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { loadOperationConfigs } from './operation-config.js'
 import { errorsQuery, moduleQuery, queryQuery } from './router.js'
+import { runtimeConfigFile } from './runtime-config.js'
 import { compileRuntime } from './transform.js'
 
 export function openapi(
@@ -38,6 +39,32 @@ export function openapi(
   return {
     name: 'openapi-content-mapper',
     enforce: 'pre',
+    // Vite's dependency scan cannot load documents. Let it follow the sidecar and the runtime instead,
+    // so their dependencies are optimized before the first request.
+    config: () => ({
+      optimizeDeps: {
+        extensions: ['.openapi-source', '.openapi', '.yaml', '.yml'],
+        rolldownOptions: {
+          plugins: [
+            {
+              name: 'openapi-content-mapper-scan',
+              load(id) {
+                include.lastIndex = 0
+                if (id.includes('?') || !include.test(id)) return
+                const runtime = options.runtime?.(id) ?? runtimeConfigFile(id)
+                const imports = [runtime, '@dify/openapi-content-mapper/single-module']
+                  .filter((specifier) => specifier !== undefined)
+                  .map((specifier) => `import ${JSON.stringify(specifier)};\n`)
+                return {
+                  code: `${imports.join('')}export const api = {};\nexport const query = {};\n`,
+                  moduleType: 'js',
+                }
+              },
+            },
+          ],
+        },
+      },
+    }),
     configureServer(value) {
       server = value
       // Vite already watches its root recursively. Re-adding directories starts

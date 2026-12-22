@@ -163,3 +163,31 @@ for (const extension of ['yaml', 'openapi']) {
     }
   })
 }
+
+test('the dependency scan follows documents to their sidecar and runtime dependencies', async (t) => {
+  const dir = mkdtempSync(join(root, 'test/.scan-'))
+  writeFileSync(join(dir, 'api.openapi'), JSON.stringify(fixture))
+  writeFileSync(join(dir, 'api.openapi.config.ts'), "import '@orpc/client'; export default {}")
+  writeFileSync(join(dir, 'entry.ts'), "import { api } from './api.openapi'; api")
+  const server = await createServer({
+    configFile: false,
+    root: dir,
+    cacheDir: join(dir, 'cache'),
+    logLevel: 'silent',
+    optimizeDeps: { entries: ['entry.ts'] },
+    plugins: [openapi()],
+    server: { port: 0, ws: false, watch: null },
+  })
+  t.after(async () => {
+    await server.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  await server.listen()
+  const { depsOptimizer } = server.environments.client
+  await depsOptimizer.scanProcessing
+  const { discovered, optimized } = depsOptimizer.metadata
+  const dependencies = Object.keys({ ...discovered, ...optimized })
+  // One comes from the sidecar, the other from the client runtime.
+  for (const name of ['@orpc/client', '@orpc/standard-server'])
+    assert(dependencies.includes(name), `${name} missing from ${dependencies}`)
+})

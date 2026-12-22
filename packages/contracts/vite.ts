@@ -17,6 +17,24 @@ export function contracts(): Plugin {
   return {
     name: 'dify-contracts',
     enforce: 'pre',
+    // Vite's dependency scan resolves with its plugins but loads files itself. Without these modules
+    // the whole scan fails, and each dependency found later reloads the page or the browser tests.
+    config: () => ({
+      optimizeDeps: {
+        rolldownOptions: {
+          plugins: [
+            {
+              name: 'dify-contracts-scan',
+              resolveId: resolveContract,
+              load(id) {
+                const requested = parseContractFile(id)
+                return requested && { code: contractSource(requested), moduleType: 'ts' }
+              },
+            },
+          ],
+        },
+      },
+    }),
     configResolved(config) {
       root = config.root
     },
