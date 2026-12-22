@@ -191,6 +191,7 @@ jobs:
     name: Web Build and Bundle Analysis
     if: ${{ !inputs.skip-checks && inputs.classification-succeeded && inputs.run-web-style }}
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     uses: ./.github/workflows/web-bundle-size.yml
@@ -205,6 +206,7 @@ jobs:
       run:
         working-directory: ./web
     permissions:
+      actions: read
       checks: write
       pull-requests: read
 
@@ -298,6 +300,7 @@ jobs:
     if: ${{ !inputs.skip-checks && (!inputs.classification-succeeded || inputs.run-ts-common-style) }}
     runs-on: depot-ubuntu-24.04-4
     permissions:
+      actions: read
       checks: write
       pull-requests: read
 
