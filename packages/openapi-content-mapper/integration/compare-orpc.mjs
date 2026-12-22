@@ -74,7 +74,9 @@ const routers = consoleOnly
     ]
 for (const [surface, module, name] of routers) {
   // oxlint-disable-next-line node/no-top-level-await -- This CLI must load contract metadata before generating the audit.
-  const router = (await import(module))[name]
+  let router = (await import(module))[name]
+  // Only the Console audit loads the Enterprise specifications.
+  if (!consoleOnly && router.enterprise) router = { ...router, enterprise: {} }
   collectContracts(surface, module, name, router)
 }
 function* routes(node, members = []) {
