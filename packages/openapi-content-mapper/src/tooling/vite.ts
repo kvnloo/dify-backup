@@ -5,7 +5,6 @@ import { readFile, realpath } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { loadOperationConfigs } from './operation-config.js'
 import { errorsQuery, moduleQuery, queryQuery } from './router.js'
-import { runtimeConfigFile } from './runtime-config.js'
 import { compileRuntime } from './transform.js'
 
 export function openapi(
@@ -36,29 +35,43 @@ export function openapi(
     watchedDirectories.add(directory)
     server.watcher.add(directory)
   }
+  async function compile(
+    fileName: string,
+    resolveModule: (specifier: string, importer: string) => Promise<string | undefined>,
+  ) {
+    return compileRuntime(
+      await readFile(fileName, 'utf8'),
+      fileName,
+      options.runtime?.(fileName),
+      await loadOperationConfigs(fileName, async (specifier, importer) => {
+        const resolved = await resolveModule(specifier, importer)
+        if (!resolved)
+          throw new Error(`Cannot inspect sidecar re-export ${specifier} from ${importer}`)
+        return resolved
+      }),
+    )
+  }
   return {
     name: 'openapi-content-mapper',
     enforce: 'pre',
-    // Vite's dependency scan cannot load documents. Let it follow the sidecar and the runtime instead,
-    // so their dependencies are optimized before the first request.
+    // Vite scans and optimizes dependencies with its own loader. Give it the complete runtime of a
+    // document, so the scan finds the dependencies of sidecars and transports, and a document from
+    // an npm package still works after optimization.
     config: () => ({
       optimizeDeps: {
         extensions: ['.openapi-source', '.openapi', '.yaml', '.yml'],
         rolldownOptions: {
           plugins: [
             {
-              name: 'openapi-content-mapper-scan',
-              load(id) {
+              name: 'openapi-content-mapper-dependencies',
+              async load(id) {
                 include.lastIndex = 0
                 if (id.includes('?') || !include.test(id)) return
-                const runtime = options.runtime?.(id) ?? runtimeConfigFile(id)
-                const imports = [runtime, '@dify/openapi-content-mapper/single-module']
-                  .filter((specifier) => specifier !== undefined)
-                  .map((specifier) => `import ${JSON.stringify(specifier)};\n`)
-                return {
-                  code: `${imports.join('')}export const api = {};\nexport const query = {};\n`,
-                  moduleType: 'js',
-                }
+                const render = await compile(id, async (specifier, importer) => {
+                  const resolved = await this.resolve(specifier, importer, { skipSelf: true })
+                  return resolved?.external === false ? resolved.id : undefined
+                })
+                return { code: render.singleModule(), moduleType: 'js' }
               },
             },
           ],
@@ -114,17 +127,10 @@ export function openapi(
       this.addWatchFile(fileName)
       let render = cache.get(fileName)
       if (!render) {
-        render = compileRuntime(
-          await readFile(fileName, 'utf8'),
-          fileName,
-          options.runtime?.(fileName),
-          await loadOperationConfigs(fileName, async (specifier, importer) => {
-            const resolved = await this.resolve(specifier, importer, { skipSelf: true })
-            if (!resolved || resolved.external)
-              throw new Error(`Cannot inspect sidecar re-export ${specifier} from ${importer}`)
-            return resolved.id
-          }),
-        )
+        render = await compile(fileName, async (specifier, importer) => {
+          const resolved = await this.resolve(specifier, importer, { skipSelf: true })
+          return resolved?.external === false ? resolved.id : undefined
+        })
         cache.set(fileName, render)
         const physical = await realpath(fileName)
         realPaths.set(fileName, physical)
