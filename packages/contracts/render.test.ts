@@ -2,6 +2,7 @@ import type { SwaggerDocument } from './api-documents.ts'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vite-plus/test'
+import { renderDeclarations } from './declarations.ts'
 import { loadSurface, parseContractSpecifier, schemaVariables } from './load.ts'
 import { renderApi, renderConsole } from './render.ts'
 import communitySource from './surfaces/community.source.json' with { type: 'json' }
@@ -116,4 +117,33 @@ describe('contract modules', () => {
 
 it('invalidates types and modules for the same backend settings', () => {
   expect(communitySource.env).toEqual(expect.arrayContaining(schemaVariables))
+})
+
+it('names error maps by route when a deprecated spelling shares the operation', async () => {
+  const pets = { post: document.paths!['/pets']!.post }
+  const { modules } = await renderApi({
+    ...document,
+    paths: { '/my-pets': pets, '/my_pets': pets },
+  })
+  const errors = modules['errors.gen']!
+  expect(errors).toContain('as "POST /my-pets" }')
+  expect(errors).toContain('as "POST /my_pets" }')
+  const names = [...errors.matchAll(/^const (\w+Errors\d*) =/gm)].map(([, name]) => name)
+  expect(new Set(names).size).toBe(2)
+})
+
+it('declares each module with only its own names', async () => {
+  const rendered = await renderConsole(document, { openapi: '3.1.0', paths: {} })
+  const declarations = renderDeclarations('console', rendered)
+  const declared = (module: string) =>
+    declarations
+      .split(`declare module '@dify/contracts/api/console/${module}' {`)[1]
+      ?.split('\n}')[0]
+  expect(Object.keys(rendered.exports).sort()).toEqual(Object.keys(rendered.modules).sort())
+  expect(declared('pets/zod.gen')).toContain('zPostPetsBody')
+  expect(declared('toys/zod.gen')).not.toContain('zPostPetsBody')
+  expect(declared('pets/types.gen')).not.toContain('zPostPetsBody')
+  expect(declared('pets/orpc.gen')).toContain("Pick<typeof surface.contract, 'pets'>")
+  expect(declared('pets/errors.gen')).toContain('errors as "POST /pets"')
+  expect(declared('cats/zod.gen')).toBeUndefined()
 })

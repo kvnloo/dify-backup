@@ -31,6 +31,14 @@ export type RenderedSurface = {
   modules: Record<string, string>
   /** One module with every public name of the surface, read by TypeScript only. */
   typescript: string
+  /** What each runtime module exports, as names of `typescript` and other declarations. */
+  exports: Record<string, ModuleExports>
+}
+
+type ModuleExports = {
+  names: string[]
+  /** Statements that can read `typescript` as `surface`. */
+  declarations?: string
 }
 
 type Generated = { types: string; zod: string; orpc: string; errors: string }
@@ -74,7 +82,8 @@ const declaredName = (statement: ts.Statement): string | undefined => {
   return undefined
 }
 
-const routeOperationId = (expression: ts.Expression): string | undefined => {
+/** The operation that a generated contract calls. */
+const readRoute = (expression: ts.Expression) => {
   let current: ts.Node = expression
   while (ts.isCallExpression(current) && ts.isPropertyAccessExpression(current.expression)) {
     const options = current.arguments[0]
@@ -82,14 +91,14 @@ const routeOperationId = (expression: ts.Expression): string | undefined => {
       current.expression.name.text === 'route' &&
       options &&
       ts.isObjectLiteralExpression(options)
-    )
+    ) {
+      const values = new Map<string, string>()
       for (const property of options.properties)
-        if (
-          ts.isPropertyAssignment(property) &&
-          property.name.getText() === 'operationId' &&
-          ts.isStringLiteral(property.initializer)
-        )
-          return property.initializer.text
+        if (ts.isPropertyAssignment(property) && ts.isStringLiteral(property.initializer))
+          values.set(property.name.getText(), property.initializer.text)
+      const id = values.get('operationId')
+      return id ? { id, name: `${values.get('method')} ${values.get('path')}` } : undefined
+    }
     current = current.expression.expression
   }
   return undefined
@@ -154,17 +163,12 @@ function completeContract(
 ): Pick<Generated, 'orpc' | 'errors'> {
   const errorMaps = orpcErrorMaps(document)
   const zodName = zodNames(source.zod)
-  const routes = new Map<string, string>()
-  for (const [route, item] of Object.entries(document.paths ?? {}))
-    for (const [method, operation] of Object.entries(item)) {
-      const id = (operation as { operationId?: unknown } | null)?.operationId
-      if (typeof id === 'string') routes.set(id, `${method.toUpperCase()} ${route}`)
-    }
   const streamIds = new Set(typedEventStreamOperationIds(document))
   const patchedStreams = new Set<string>()
   const imports = new Set<string>()
   const edits: { at: number; end: number; text: string }[] = []
   const errors: string[] = []
+  const errorNames = new Set<string>()
   const renderErrors = (entries: OrpcErrorEntry[]) =>
     `{ ${entries
       .map(({ code, schemaName, status }) => {
@@ -176,8 +180,9 @@ function completeContract(
   for (const statement of parse(source.orpc).statements) {
     if (!ts.isVariableStatement(statement)) continue
     for (const { initializer } of statement.declarationList.declarations) {
-      const id = initializer && routeOperationId(initializer)
-      if (!id) continue
+      const route = initializer && readRoute(initializer)
+      if (!route) continue
+      const { id } = route
       if (streamIds.has(id)) {
         const schema = `z${id.charAt(0).toUpperCase()}${id.slice(1)}Response`
         const at = source.orpc.indexOf(`.output(${schema})`, initializer.pos)
@@ -193,8 +198,11 @@ function completeContract(
       if (!entries) continue
       const map = renderErrors(entries)
       edits.push({ at: initializer.end, end: initializer.end, text: `.errors(${map})` })
-      errors.push(`const ${id}Errors = ${map}`)
-      errors.push(`export { ${id}Errors as ${JSON.stringify(routes.get(id))} }`)
+      // Routes that differ only in punctuation, such as a deprecated spelling, share an id.
+      const name = `${id}Errors${errorNames.has(id) ? errors.length : ''}`
+      errorNames.add(id)
+      errors.push(`const ${name} = ${map}`)
+      errors.push(`export { ${name} as ${JSON.stringify(route.name)} }`)
     }
   }
   const missing = [...streamIds].filter((id) => !patchedStreams.has(id))
@@ -292,6 +300,36 @@ const runtimeModules = (generated: Generated, prefix = '') => ({
   [`${prefix}errors.gen`]: generated.errors,
 })
 
+const exportedNames = (source: string) => [
+  ...new Set(
+    parse(source).statements.flatMap(
+      (statement) => declaredName(statement)?.replace(/^type /, '') ?? [],
+    ),
+  ),
+]
+
+/** Generated error maps are named after their operation, such as `"POST /pets"`. */
+const errorExports = (sources: string[]): ModuleExports => {
+  const operations = sources.flatMap((source) =>
+    [...source.matchAll(/^export \{ \w+ as (".+") \}$/gm)].map(([, name]) => name!),
+  )
+  return {
+    names: [],
+    declarations: operations.length
+      ? `const errors: import('@orpc/contract').ErrorMap\nexport { ${operations
+          .map((name) => `errors as ${name}`)
+          .join(', ')} }`
+      : undefined,
+  }
+}
+
+const moduleExports = (generated: Generated, orpc: ModuleExports, prefix = '') => ({
+  [`${prefix}types.gen`]: { names: exportedNames(generated.types) },
+  [`${prefix}zod.gen`]: { names: exportedNames(generated.zod) },
+  [`${prefix}orpc.gen`]: orpc,
+  [`${prefix}errors.gen`]: errorExports([generated.errors]),
+})
+
 async function renderDocument(document: SwaggerDocument) {
   const { links, ...files } = await generate(createApiConfig(document), document)
   return { links, generated: { ...files, ...completeContract(files, document) } }
@@ -305,6 +343,7 @@ export async function renderConsole(
     mergeFastOpenApiConsoleSwagger(structuredClone(consoleDocument), structuredClone(fastDocument)),
   )
   const modules: Record<string, string> = {}
+  const exports: RenderedSurface['exports'] = {}
   const parts: Parameters<typeof renderTypescript>[0] = []
   const segments = [...groupConsolePaths(document)]
     .sort(([left], [right]) => left.localeCompare(right))
@@ -316,6 +355,17 @@ export async function renderConsole(
   for (const { directory, name, paths } of segments) {
     const { links, generated } = await renderDocument(cloneDocumentWithPaths(document, paths))
     Object.assign(modules, runtimeModules(generated, `${directory}/`))
+    Object.assign(
+      exports,
+      moduleExports(
+        generated,
+        {
+          names: [name],
+          declarations: `export const contract: Pick<typeof surface.contract, '${name}'>`,
+        },
+        `${directory}/`,
+      ),
+    )
     parts.push({ generated, links, exports: [name] })
   }
   const names = segments.map(({ name }) => name).join(', ')
@@ -337,8 +387,14 @@ export async function renderConsole(
   modules['errors.gen'] = segments
     .map(({ directory }) => `export * from './${directory}/errors.gen'\n`)
     .join('')
+  exports['orpc.gen'] = { names: ['contractLoaders', 'errorLoaders'] }
+  exports['router.gen'] = { names: ['consoleRouterContract'] }
+  exports['errors.gen'] = errorExports(
+    segments.map(({ directory }) => modules[`${directory}/errors.gen`]!),
+  )
   return {
     modules,
+    exports,
     typescript: renderTypescript(
       parts,
       [
@@ -367,6 +423,7 @@ function renderSingle(generated: Generated, links: Map<string, string>): Rendere
   const exports = [...generated.orpc.matchAll(/^export const (\w+)/gm)].map(([, name]) => name!)
   return {
     modules: runtimeModules(generated),
+    exports: moduleExports(generated, { names: exports }),
     typescript: renderTypescript([{ generated, links, exports }]),
   }
 }

@@ -16,6 +16,7 @@ import {
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { renderDeclarations } from './declarations.ts'
 
 export const contractsRoot = import.meta.dirname
 const repo = resolve(contractsRoot, '../..')
@@ -167,8 +168,11 @@ const loaded = new Map<Surface, RenderedSurface>()
 export function writeLegacyTypes() {
   const directory = join(contractsRoot, '.legacy-types')
   mkdirSync(directory, { recursive: true })
-  for (const surface of surfaces)
-    writeFileSync(join(directory, `${surface}.ts`), loadSurface(surface).typescript)
+  for (const surface of surfaces) {
+    const rendered = loadSurface(surface)
+    writeFileSync(join(directory, `${surface}.ts`), rendered.typescript)
+    writeFileSync(join(directory, `${surface}-modules.d.ts`), renderDeclarations(surface, rendered))
+  }
 }
 
 function readCache(surface: Surface): RenderedSurface | undefined {
