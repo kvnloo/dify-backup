@@ -381,5 +381,6 @@ def resume_workflow_execution(self: Task, task_data_dict: dict[str, Any]) -> Non
     _resume_app_execution(
         task_data_dict,
         knowledge_retrieval=application_services().knowledge.retrieval,
+        session_maker=session_factory.get_session_maker(),
         reconcile_only=self.request.retries > 0,
     )

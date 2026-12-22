@@ -31,8 +31,8 @@ from core.app.entities.app_invoke_entities import (
 from core.app.entities.task_entities import WorkflowFinishStreamResponse, WorkflowStartStreamResponse
 from core.app.layers.pause_state_persist_layer import PauseStateLayerConfig, WorkflowResumptionContext
 from core.app.layers.trigger_post_layer import TriggerPostLayer
+from core.db.session_factory import session_factory
 from enums.creator import CreatorUserRole
-from extensions.ext_database import db
 from graphon.engine.filter import ResponseStreamFilter
 from graphon.engine.layer import Layer
 from graphon.entities import WorkflowStartReason
@@ -619,7 +619,7 @@ def workflow_based_app_execution_task(
     logger.info("workflow_based_app_execution_task run with params: %s", exec_params)
 
     runner = _AppRunner(
-        db.engine,
+        session_factory.get_session_maker(),
         exec_params=exec_params,
         knowledge_retrieval=application_services().knowledge.retrieval,
     )
@@ -655,19 +655,19 @@ def _resume_app_execution(
     payload: dict[str, Any],
     *,
     knowledge_retrieval: KnowledgeRetriever,
+    session_maker: sessionmaker[Session],
     reconcile_only: bool = False,
 ) -> None:
     """Restore the saved run and its original workflow entry before claiming the pause."""
     workflow_run_id = payload["workflow_run_id"]
 
-    session_factory = sessionmaker(bind=db.engine, expire_on_commit=False)
     if _reconcile_trigger_result(
-        session_factory, workflow_run_id, include_paused=reconcile_only, retry_on_error=reconcile_only
+        session_maker, workflow_run_id, include_paused=reconcile_only, retry_on_error=reconcile_only
     ):
         return
     if reconcile_only:
         raise WorkflowTriggerPublicationError(f"Workflow result is not yet ready: {workflow_run_id}")
-    workflow_run_repo = WorkflowRepositoryFactory.create_api_workflow_run_repository(session_maker=session_factory)
+    workflow_run_repo = WorkflowRepositoryFactory.create_api_workflow_run_repository(session_maker=session_maker)
 
     pause_entity = workflow_run_repo.get_workflow_pause(workflow_run_id)
     if pause_entity is None:
@@ -686,7 +686,7 @@ def _resume_app_execution(
 
     conversation = None
     message = None
-    with Session(db.engine, expire_on_commit=False) as session:
+    with session_maker(expire_on_commit=False) as session:
         workflow_run = session.get(WorkflowRun, workflow_run_id)
         if workflow_run is None:
             logger.warning("Workflow run %s not found during resume", workflow_run_id)
@@ -775,7 +775,7 @@ def _resume_app_execution(
                     if isinstance(generate_entity, AdvancedChatAppGenerateEntity)
                     else None
                 ),
-                repository=EndUserConnectionRepository(session_factory=session_factory),
+                repository=EndUserConnectionRepository(session_factory=session_maker),
             )
         except (ConnectionError, ServiceApiEndUserAuthError) as exc:
             failed_run = workflow_run_repo.fail_workflow_pause(
@@ -839,11 +839,11 @@ def _resume_app_execution(
         )
     except WorkflowRunNotPausedError:
         logger.info("Workflow run %s was stopped or resumed by another request", workflow_run_id)
-        _reconcile_trigger_result(session_factory, workflow_run_id)
+        _reconcile_trigger_result(session_maker, workflow_run_id)
         return
 
     pause_config = PauseStateLayerConfig(
-        session_factory=session_factory,
+        session_factory=session_maker,
         state_owner_user_id=workflow.created_by,
     )
 
@@ -851,7 +851,7 @@ def _resume_app_execution(
         case AdvancedChatAppGenerateEntity():
             assert conversation is not None
             assert message is not None
-            with session_factory() as session:
+            with session_maker() as session:
                 _resume_advanced_chat(
                     knowledge_retrieval=knowledge_retrieval,
                     app_model=app_model,
@@ -862,14 +862,14 @@ def _resume_app_execution(
                     generate_entity=generate_entity,
                     graph_runtime_state=graph_runtime_state,
                     response_stream_filter=response_stream_filter,
-                    session_factory=session_factory,
+                    session_factory=session_maker,
                     pause_state_config=pause_config,
                     workflow_run_id=workflow_run_id,
                     workflow_run=workflow_run,
                     session=session,
                 )
         case WorkflowAppGenerateEntity():
-            graph_engine_layers = _get_trigger_resume_layers(session_factory, workflow_run_id)
+            graph_engine_layers = _get_trigger_resume_layers(session_maker, workflow_run_id)
             _resume_workflow(
                 knowledge_retrieval=knowledge_retrieval,
                 app_model=app_model,
@@ -878,7 +878,7 @@ def _resume_app_execution(
                 generate_entity=generate_entity,
                 graph_runtime_state=graph_runtime_state,
                 response_stream_filter=response_stream_filter,
-                session_factory=session_factory,
+                session_factory=session_maker,
                 pause_state_config=pause_config,
                 workflow_run_id=workflow_run_id,
                 workflow_run=workflow_run,
@@ -1089,5 +1089,6 @@ def resume_app_execution(self: Task, payload: dict[str, Any]) -> None:
     _resume_app_execution(
         payload,
         knowledge_retrieval=application_services().knowledge.retrieval,
+        session_maker=session_factory.get_session_maker(),
         reconcile_only=self.request.retries > 0,
     )
