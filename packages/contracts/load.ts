@@ -159,6 +159,17 @@ async function render(surface: Surface) {
 
 const loaded = new Map<Surface, RenderedSurface>()
 
+/**
+ * Writes each surface as a plain TypeScript file. Tools on TypeScript 6, such as TSSLint, cannot run
+ * content mappers; the `types@<7` export condition points them to these ignored files.
+ */
+export function writeLegacyTypes() {
+  const directory = join(contractsRoot, '.legacy-types')
+  mkdirSync(directory, { recursive: true })
+  for (const surface of surfaces)
+    writeFileSync(join(directory, `${surface}.ts`), loadSurface(surface).typescript)
+}
+
 /** Forgets loaded contracts after an input changed. */
 export const resetSurfaces = () => loaded.clear()
 

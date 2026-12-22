@@ -25,7 +25,7 @@
     "i18n:migrate-selectors": "node ./scripts/migrate-i18n-selectors.ts",
     "lint:a11y": "node ../packages/tooling/scripts/lint-a11y.ts",
     "lint:browser-spec-policy": "node ./scripts/check-browser-spec-policy.ts",
-    "lint:tss": "tsslint --project tsconfig.json",
+    "lint:tss": "pnpm --filter @dify/contracts write-legacy-types && tsslint --project tsconfig.json",
     "prebuild": "pnpm --filter @dify/openapi-content-mapper build",
     "prebuild:cloudflare": "pnpm --filter @dify/openapi-content-mapper build",
     "preinstall": "npx only-allow pnpm",

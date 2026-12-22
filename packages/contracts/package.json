@@ -25,26 +25,32 @@
       "default": "./register.ts"
     },
     "./api/console/*": {
+      "types@<7": "./.legacy-types/console.ts",
       "types": "./surfaces/console.openapi-types",
       "default": "./virtual/console/*.ts"
     },
     "./api/web/*": {
+      "types@<7": "./.legacy-types/web.ts",
       "types": "./surfaces/web.openapi-types",
       "default": "./virtual/web/*.ts"
     },
     "./api/service/*": {
+      "types@<7": "./.legacy-types/service.ts",
       "types": "./surfaces/service.openapi-types",
       "default": "./virtual/service/*.ts"
     },
     "./api/openapi/*": {
+      "types@<7": "./.legacy-types/openapi.ts",
       "types": "./surfaces/openapi.openapi-types",
       "default": "./virtual/openapi/*.ts"
     },
     "./enterprise/*": {
+      "types@<7": "./.legacy-types/enterprise.ts",
       "types": "./surfaces/enterprise.openapi-types",
       "default": "./virtual/enterprise/*.ts"
     },
     "./enterprise-app-deploy/*": {
+      "types@<7": "./.legacy-types/enterprise-app-deploy.ts",
       "types": "./surfaces/enterprise-app-deploy.openapi-types",
       "default": "./virtual/enterprise-app-deploy/*.ts"
     }
@@ -58,7 +64,8 @@
     "test": "vp test",
     "type-check": "tsrs --runExternalCode --noEmit",
     "compose:console": "node scripts/compose-console-openapi.mjs",
-    "gen-compatibility-sources": "node scripts/generate-compatibility-sources.ts"
+    "gen-compatibility-sources": "node scripts/generate-compatibility-sources.ts",
+    "write-legacy-types": "node scripts/write-legacy-types.ts"
   },
   "dependencies": {
     "@orpc/contract": "catalog:",

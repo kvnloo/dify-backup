@@ -43,6 +43,10 @@ A TypeScript project lists the surfaces in its `contentMappers` options and pass
 surface, so every Console segment offers the names of all segments. At runtime each segment remains
 a separate module.
 
+Tools on TypeScript 6 cannot run content mappers and would see `any`. Run
+`pnpm -C packages/contracts write-legacy-types` first to give them plain files in the ignored `.legacy-types` directory;
+`lint:tss` in Web does this.
+
 When a type is wrong, fix the backend schema. There is nothing to regenerate or commit.
 
 ## Enterprise snapshots

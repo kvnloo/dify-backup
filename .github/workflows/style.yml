@@ -37,6 +37,8 @@ on:
         default: false
 
 permissions:
+  # Finds the OpenAPI documents another job of this run exports.
+  actions: read
   checks: write
   statuses: write
   contents: read
@@ -223,6 +225,9 @@ jobs:
       - name: Setup web environment
         uses: ./.github/actions/setup-web
 
+      - name: Setup API contracts
+        uses: ./.github/actions/setup-contracts
+
       - name: Check generated i18n types
         run: vp run i18n:check-types
 
@@ -311,6 +316,9 @@ jobs:
 
       - name: Setup web environment
         uses: ./.github/actions/setup-web
+
+      - name: Setup API contracts
+        uses: ./.github/actions/setup-contracts
 
       - name: Restore static check task cache
         id: static-check-cache

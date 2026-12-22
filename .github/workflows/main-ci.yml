@@ -335,6 +335,44 @@ jobs:
               - '.editorconfig'
               - '.vite-hooks/**'
 
+  # Web, E2E and TypeScript jobs render the API contracts from these documents. Exporting them here
+  # once keeps Python out of those jobs, which set up their dependencies while this runs.
+  openapi-documents:
+    name: Export OpenAPI Documents
+    needs:
+      - pre_job
+      - check-changes
+    # Also runs when classification failed, because style checks then run in full.
+    if: >-
+      ${{ !cancelled() && needs.pre_job.outputs.should_skip != 'true'
+      && (needs.check-changes.result != 'success'
+      || needs.check-changes.outputs.web-changed == 'true'
+      || needs.check-changes.outputs.e2e-changed == 'true'
+      || needs.check-changes.outputs.web-style-changed == 'true'
+      || needs.check-changes.outputs.ts-common-style-changed == 'true') }}
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Export OpenAPI documents
+        id: export
+        uses: ./.github/actions/export-openapi-documents
+
+      - name: Upload OpenAPI documents
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openapi-documents
+          path: ${{ steps.export.outputs.path }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   # Finalizers report unchanged paths directly, avoiding separate skip-only jobs.
   # Keep each required check name stable and fail closed if classification fails.
   api-tests-run:
