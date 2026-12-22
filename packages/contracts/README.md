@@ -20,8 +20,9 @@ running API or database:
 uv sync --project api
 ```
 
-The first render after a backend change takes about 11 seconds. Results are cached by content in
-`node_modules/.cache/contracts`; the cache is safe to delete. A build without Python can set
+The first render takes about 11 seconds. Results are cached by content in
+`node_modules/.cache/contracts`; the cache is safe to delete. After a backend change, the documents
+are exported again, but only those of changed Console segments and other surfaces are rendered. A build without Python can set
 `DIFY_OPENAPI_DOCUMENTS` to a file written by:
 
 ```sh

@@ -1,10 +1,10 @@
 import type { SwaggerDocument } from './api-documents.ts'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it, vi } from 'vite-plus/test'
 import { renderDeclarations } from './declarations.ts'
-import { loadSurface, parseContractSpecifier } from './load.ts'
-import { renderApi, renderConsole } from './render.ts'
+import { loadSurface, parseContractSpecifier, reuseDocuments } from './load.ts'
+import { renderApi, renderConsole, renderDocument } from './render.ts'
 
 const response = (name: string) => ({
   content: { 'application/json': { schema: { $ref: `#/components/schemas/${name}` } } },
@@ -162,4 +162,28 @@ it('declares each module with only its own names', async () => {
       ([, name]) => name,
     ),
   ).toEqual(['pets', 'contract'])
+})
+
+it('renders only the segments whose document changed', async () => {
+  const fast = { openapi: '3.1.0', paths: {} }
+  const renderDocuments = vi.fn(renderDocument)
+  const first = reuseDocuments({}, 'generator', renderDocuments)
+  await renderConsole(document, fast, first.render)
+  const segments = renderDocuments.mock.calls.length
+  expect(segments).toBeGreaterThan(1)
+
+  const changed = structuredClone(document)
+  changed.paths!['/toys/new'] = {
+    get: { operationId: 'getToysNew', responses: { 200: response('Pet') } },
+  }
+  // The cache is a JSON file.
+  const cached = JSON.parse(JSON.stringify(first.current))
+  const second = reuseDocuments(cached, 'generator', renderDocuments)
+  const rendered = await renderConsole(changed, fast, second.render)
+  expect(renderDocuments).toHaveBeenCalledTimes(segments + 1)
+  expect(rendered).toEqual(await renderConsole(changed, fast))
+
+  const upgraded = reuseDocuments(cached, 'new generator', renderDocuments)
+  await renderConsole(document, fast, upgraded.render)
+  expect(renderDocuments).toHaveBeenCalledTimes(segments * 2 + 1)
 })

@@ -44,6 +44,18 @@ type ModuleExports = {
 
 type Generated = { types: string; zod: string; orpc: string; errors: string }
 
+type Declaration = { name?: string; text: string; link?: string }
+
+/** Everything a surface needs from one generated document, as plain data that can be cached. */
+export type RenderedDocument = {
+  generated: Generated
+  types: Declaration[]
+  zod: Declaration[]
+  contract: string
+}
+
+type RenderDocument = (document: SwaggerDocument) => Promise<RenderedDocument>
+
 /** Links generated types to the Python code that declares them. */
 function sourceLinks(
   context: NonNullable<Awaited<ReturnType<typeof createClient>>[number]>,
@@ -256,12 +268,33 @@ async function generate(config: GenerationConfig, document: SwaggerDocument) {
 const withoutImports = (source: string) =>
   parse(source).statements.filter((statement) => !ts.isImportDeclaration(statement))
 
+const statementText = (statement: ts.Statement) => statement.getText().replace(/^export /, '')
+
+/** Reads the generated modules once, because parsing them takes a good part of the rendering. */
+function readDocument(generated: Generated, links: Map<string, string>): RenderedDocument {
+  const declarations = (source: string) =>
+    withoutImports(source).map((statement): Declaration => {
+      const name = declaredName(statement)
+      return {
+        name,
+        text: statementText(statement),
+        link: name && links.get(name.replace(/^type /, '')),
+      }
+    })
+  return {
+    generated,
+    types: declarations(generated.types),
+    zod: declarations(generated.zod),
+    contract: withoutImports(generated.orpc).map(statementText).join('\n'),
+  }
+}
+
 /**
  * Joins the modules of a surface. Segments repeat identical types and schemas, which appear once.
  * Contract modules reuse internal names such as `get`, so each keeps its own function scope.
  */
 function renderTypescript(
-  parts: { generated: Generated; links: Map<string, string>; exports: string[] }[],
+  parts: { document: RenderedDocument; exports: string[] }[],
   extra = '',
   extraNames: string[] = [],
 ): string {
@@ -271,13 +304,8 @@ function renderTypescript(
     'void eventIterator',
   ]
   const seen = new Map<string, string>()
-  for (const { generated, links, exports } of parts) {
-    for (const statement of [
-      ...withoutImports(generated.types),
-      ...withoutImports(generated.zod),
-    ]) {
-      const name = declaredName(statement)
-      const text = statement.getText().replace(/^export /, '')
+  for (const { document, exports } of parts) {
+    for (const { name, text, link = '' } of [...document.types, ...document.zod]) {
       if (name && seen.has(name)) {
         if (seen.get(name) !== text) throw new Error(`Contract segments disagree on ${name}`)
         continue
@@ -285,13 +313,10 @@ function renderTypescript(
       if (name) {
         seen.set(name, text)
       }
-      output.push(`${links.get(name?.replace(/^type /, '') ?? '') ?? ''}${text}`)
+      output.push(`${link}${text}`)
     }
-    const body = withoutImports(generated.orpc)
-      .map((statement) => statement.getText().replace(/^export /, ''))
-      .join('\n')
     output.push(
-      `const { ${exports.join(', ')} } = (() => {\n${body}\nreturn { ${exports.join(', ')} }\n})()`,
+      `const { ${exports.join(', ')} } = (() => {\n${document.contract}\nreturn { ${exports.join(', ')} }\n})()`,
     )
   }
   const names = [...seen.keys(), ...parts.flatMap(({ exports }) => exports), ...extraNames]
@@ -316,12 +341,8 @@ const keepExports = (source: string, names: string[]) =>
     names.includes(name) ? keyword : '',
   )
 
-const exportedNames = (source: string) => [
-  ...new Set(
-    parse(source).statements.flatMap(
-      (statement) => declaredName(statement)?.replace(/^type /, '') ?? [],
-    ),
-  ),
+const exportedNames = (declarations: Declaration[]) => [
+  ...new Set(declarations.flatMap(({ name }) => name?.replace(/^type /, '') ?? [])),
 ]
 
 /** Generated error maps are named after their operation, such as `"POST /pets"`. */
@@ -339,21 +360,22 @@ const errorExports = (sources: string[]): ModuleExports => {
   }
 }
 
-const moduleExports = (generated: Generated, orpc: ModuleExports, prefix = '') => ({
-  [`${prefix}types.gen`]: { names: exportedNames(generated.types) },
-  [`${prefix}zod.gen`]: { names: exportedNames(generated.zod) },
+const moduleExports = (document: RenderedDocument, orpc: ModuleExports, prefix = '') => ({
+  [`${prefix}types.gen`]: { names: exportedNames(document.types) },
+  [`${prefix}zod.gen`]: { names: exportedNames(document.zod) },
   [`${prefix}orpc.gen`]: orpc,
-  [`${prefix}errors.gen`]: errorExports([generated.errors]),
+  [`${prefix}errors.gen`]: errorExports([document.generated.errors]),
 })
 
-async function renderDocument(document: SwaggerDocument) {
+export const renderDocument: RenderDocument = async (document) => {
   const { links, ...files } = await generate(createApiConfig(document), document)
-  return { links, generated: { ...files, ...completeContract(files, document) } }
+  return readDocument({ ...files, ...completeContract(files, document) }, links)
 }
 
 export async function renderConsole(
   consoleDocument: SwaggerDocument,
   fastDocument: SwaggerDocument,
+  render = renderDocument,
 ): Promise<RenderedSurface> {
   const document = normalizeApiSwagger(
     mergeFastOpenApiConsoleSwagger(structuredClone(consoleDocument), structuredClone(fastDocument)),
@@ -369,7 +391,8 @@ export async function renderConsole(
       paths,
     }))
   for (const { directory, name, paths } of segments) {
-    const { links, generated } = await renderDocument(cloneDocumentWithPaths(document, paths))
+    const segment = await render(cloneDocumentWithPaths(document, paths))
+    const { generated } = segment
     Object.assign(
       modules,
       runtimeModules(
@@ -380,7 +403,7 @@ export async function renderConsole(
     Object.assign(
       exports,
       moduleExports(
-        generated,
+        segment,
         {
           names: [name],
           declarations: `export const contract: Pick<(typeof surface)[${internalName('contract')}], '${name}'>`,
@@ -388,7 +411,7 @@ export async function renderConsole(
         `${directory}/`,
       ),
     )
-    parts.push({ generated, links, exports: [name] })
+    parts.push({ document: segment, exports: [name] })
   }
   const names = segments.map(({ name }) => name).join(', ')
   modules['orpc.gen'] = `export const contractLoaders = {\n${segments
@@ -432,21 +455,24 @@ export async function renderConsole(
   }
 }
 
-export async function renderApi(source: SwaggerDocument): Promise<RenderedSurface> {
-  const { links, generated } = await renderDocument(normalizeApiSwagger(structuredClone(source)))
-  return renderSingle(generated, links)
+export async function renderApi(
+  source: SwaggerDocument,
+  render = renderDocument,
+): Promise<RenderedSurface> {
+  return renderSingle(await render(normalizeApiSwagger(structuredClone(source))))
 }
 
 export async function renderEnterprise(document: SwaggerDocument): Promise<RenderedSurface> {
   const { links, ...files } = await generate(createEnterpriseConfig(document), document)
-  return renderSingle({ ...files, errors: noErrors }, links)
+  return renderSingle(readDocument({ ...files, errors: noErrors }, links))
 }
 
-function renderSingle(generated: Generated, links: Map<string, string>): RenderedSurface {
+function renderSingle(document: RenderedDocument): RenderedSurface {
+  const { generated } = document
   const exports = [...generated.orpc.matchAll(/^export const (\w+)/gm)].map(([, name]) => name!)
   return {
     modules: runtimeModules(generated),
-    exports: moduleExports(generated, { names: exports }),
-    typescript: renderTypescript([{ generated, links, exports }]),
+    exports: moduleExports(document, { names: exports }),
+    typescript: renderTypescript([{ document, exports }]),
   }
 }
