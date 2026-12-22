@@ -26,7 +26,13 @@ test('five generated oRPC contracts match, except intentional stream and multipa
           types: ['node'],
           lib: ['ES2022', 'DOM'],
         },
-        contentMappers: [{ package: root, extensions: ['.openapi'] }],
+        contentMappers: [
+          {
+            package: root,
+            extensions: ['.openapi', '.openapi-types'],
+            options: { sources: [join(contracts, 'surfaces/*.openapi-types')] },
+          },
+        ],
         include: ['*.ts'],
       }),
     )
