@@ -539,7 +539,6 @@ def test_app_runner_forwards_knowledge_retrieval_to_generator(
 
 
 def test_workflow_execution_task_forwards_knowledge_retrieval(
-    monkeypatch: pytest.MonkeyPatch,
     sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
 ) -> None:
@@ -571,22 +570,22 @@ def test_workflow_execution_task_forwards_knowledge_retrieval(
         def run(self) -> None:
             recorded.append((self._session_maker, self._knowledge_retrieval, True))
 
-    monkeypatch.setattr(workflow_execute_task_module, "_AppRunner", _RecordingRunner)
-
-    workflow_execute_task_module.workflow_based_app_execution_task.run(exec_params.model_dump_json())
+    workflow_execute_task_module.workflow_based_app_execution_task.run(
+        exec_params.model_dump_json(),
+        runner_factory=_RecordingRunner,
+    )
 
     assert recorded == [(sqlite_session_factory, knowledge_retrieval, True)]
 
 
 def test_resume_execution_task_forwards_knowledge_retrieval(
-    monkeypatch: pytest.MonkeyPatch,
     sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
 ) -> None:
-    recorded: list[tuple[dict[str, str], KnowledgeRetriever, sessionmaker[Session], bool]] = []
+    recorded: list[tuple[Mapping[str, object], KnowledgeRetriever, sessionmaker[Session], bool]] = []
 
     def _record_resume(
-        payload: dict[str, str],
+        payload: Mapping[str, object],
         *,
         knowledge_retrieval: KnowledgeRetriever,
         session_maker: sessionmaker[Session],
@@ -594,10 +593,9 @@ def test_resume_execution_task_forwards_knowledge_retrieval(
     ) -> None:
         recorded.append((payload, knowledge_retrieval, session_maker, reconcile_only))
 
-    monkeypatch.setattr(workflow_execute_task_module, "_resume_app_execution", _record_resume)
     payload = {"workflow_run_id": "workflow-run-id"}
 
-    workflow_execute_task_module.resume_app_execution.run(payload)
+    workflow_execute_task_module.resume_app_execution.run(payload, resume_executor=_record_resume)
 
     assert recorded == [(payload, knowledge_retrieval, sqlite_session_factory, False)]
 

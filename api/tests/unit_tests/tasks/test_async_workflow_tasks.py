@@ -688,26 +688,24 @@ def resume_retrieval(monkeypatch: pytest.MonkeyPatch) -> KnowledgeRetriever:
 
 
 def test_legacy_resume_task_keeps_name_and_delegates_to_shared_execution(
-    monkeypatch: pytest.MonkeyPatch,
     sqlite_session_factory: sessionmaker[Session],
     resume_retrieval: KnowledgeRetriever,
 ) -> None:
-    calls: list[tuple[dict[str, str], KnowledgeRetriever, sessionmaker[Session], bool]] = []
+    calls: list[tuple[Mapping[str, object], KnowledgeRetriever, sessionmaker[Session], bool]] = []
 
     def resume(
-        payload: dict[str, str],
+        payload: Mapping[str, object],
         *,
         knowledge_retrieval: KnowledgeRetriever,
         session_maker: sessionmaker[Session],
-        reconcile_only: bool,
+        reconcile_only: bool = False,
     ) -> None:
         calls.append((payload, knowledge_retrieval, session_maker, reconcile_only))
 
-    monkeypatch.setattr(async_workflow_tasks, "_resume_app_execution", resume)
     payload = {"workflow_run_id": "workflow-run-id"}
     registered_task = current_app.tasks["resume_workflow_execution"]
 
-    registered_task.run(payload)
+    registered_task.run(payload, resume_executor=resume)
 
     assert registered_task.name == "resume_workflow_execution"
     assert calls == [(payload, resume_retrieval, sqlite_session_factory, False)]

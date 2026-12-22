@@ -7,7 +7,7 @@ from collections.abc import Generator, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import partial
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 
 from celery import Task, shared_task
 from flask import current_app, json
@@ -608,9 +608,36 @@ def _publish_streaming_response(
         )
 
 
+class _AppExecutionRunner(Protocol):
+    def run(self) -> Mapping[str, Any] | None: ...
+
+
+class _AppRunnerFactory(Protocol):
+    def __call__(
+        self,
+        session_factory: sessionmaker[Session],
+        *,
+        exec_params: AppExecutionParams,
+        knowledge_retrieval: KnowledgeRetriever,
+    ) -> _AppExecutionRunner: ...
+
+
+class ResumeAppExecution(Protocol):
+    def __call__(
+        self,
+        payload: dict[str, Any],
+        *,
+        knowledge_retrieval: KnowledgeRetriever,
+        session_maker: sessionmaker[Session],
+        reconcile_only: bool = False,
+    ) -> None: ...
+
+
 @shared_task(queue=WORKFLOW_BASED_APP_EXECUTION_QUEUE)
 def workflow_based_app_execution_task(
     payload: str,
+    *,
+    runner_factory: _AppRunnerFactory | None = None,
 ) -> Mapping[str, Any] | None:
     from extensions.ext_application_services import application_services
 
@@ -618,7 +645,8 @@ def workflow_based_app_execution_task(
 
     logger.info("workflow_based_app_execution_task run with params: %s", exec_params)
 
-    runner = _AppRunner(
+    factory = _AppRunner if runner_factory is None else runner_factory
+    runner = factory(
         session_factory.get_session_maker(),
         exec_params=exec_params,
         knowledge_retrieval=application_services().knowledge.retrieval,
@@ -1083,10 +1111,16 @@ def _resume_workflow(
     retry_backoff=True,
     max_retries=None,
 )
-def resume_app_execution(self: Task, payload: dict[str, Any]) -> None:
+def resume_app_execution(
+    self: Task,
+    payload: dict[str, Any],
+    *,
+    resume_executor: ResumeAppExecution | None = None,
+) -> None:
     from extensions.ext_application_services import application_services
 
-    _resume_app_execution(
+    executor = _resume_app_execution if resume_executor is None else resume_executor
+    executor(
         payload,
         knowledge_retrieval=application_services().knowledge.retrieval,
         session_maker=session_factory.get_session_maker(),
