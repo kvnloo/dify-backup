@@ -194,7 +194,7 @@ function completeContract(
           text: `.output(eventIterator(${schema}))`,
         })
       }
-      const entries = errorMaps.get(id)
+      const entries = errorMaps.get(route.name)
       if (!entries) continue
       const map = renderErrors(entries)
       edits.push({ at: initializer.end, end: initializer.end, text: `.errors(${map})` })
@@ -300,6 +300,12 @@ const runtimeModules = (generated: Generated, prefix = '') => ({
   [`${prefix}errors.gen`]: generated.errors,
 })
 
+/** Generated contracts also export their internal steps, such as `get` and `byTagId`. */
+const keepExports = (source: string, names: string[]) =>
+  source.replace(/^export (?=const (\w+))/gm, (keyword, name: string) =>
+    names.includes(name) ? keyword : '',
+  )
+
 const exportedNames = (source: string) => [
   ...new Set(
     parse(source).statements.flatMap(
@@ -354,7 +360,13 @@ export async function renderConsole(
     }))
   for (const { directory, name, paths } of segments) {
     const { links, generated } = await renderDocument(cloneDocumentWithPaths(document, paths))
-    Object.assign(modules, runtimeModules(generated, `${directory}/`))
+    Object.assign(
+      modules,
+      runtimeModules(
+        { ...generated, orpc: keepExports(generated.orpc, [name, 'contract']) },
+        `${directory}/`,
+      ),
+    )
     Object.assign(
       exports,
       moduleExports(

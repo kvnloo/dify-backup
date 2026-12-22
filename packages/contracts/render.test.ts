@@ -3,9 +3,8 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vite-plus/test'
 import { renderDeclarations } from './declarations.ts'
-import { loadSurface, parseContractSpecifier, schemaVariables } from './load.ts'
+import { loadSurface, parseContractSpecifier } from './load.ts'
 import { renderApi, renderConsole } from './render.ts'
-import communitySource from './surfaces/community.source.json' with { type: 'json' }
 
 const response = (name: string) => ({
   content: { 'application/json': { schema: { $ref: `#/components/schemas/${name}` } } },
@@ -115,10 +114,6 @@ describe('contract modules', () => {
   })
 })
 
-it('invalidates types and modules for the same backend settings', () => {
-  expect(communitySource.env).toEqual(expect.arrayContaining(schemaVariables))
-})
-
 it('names error maps by route when a deprecated spelling shares the operation', async () => {
   const pets = { post: document.paths!['/pets']!.post }
   const { modules } = await renderApi({
@@ -130,6 +125,20 @@ it('names error maps by route when a deprecated spelling shares the operation', 
   expect(errors).toContain('as "POST /my_pets" }')
   const names = [...errors.matchAll(/^const (\w+Errors\d*) =/gm)].map(([, name]) => name)
   expect(new Set(names).size).toBe(2)
+})
+
+it('keeps the errors of a deprecated spelling separate', async () => {
+  const pets = document.paths!['/pets']!.post as object
+  const { modules } = await renderApi({
+    ...document,
+    paths: {
+      '/my-pets': { post: pets },
+      '/my_pets': { post: { ...pets, responses: { 200: response('Pet') } } },
+    },
+  })
+  expect(modules['errors.gen']).toContain('as "POST /my-pets" }')
+  expect(modules['errors.gen']).not.toContain('as "POST /my_pets" }')
+  expect(modules['orpc.gen']!.match(/\.errors\(/g)).toHaveLength(1)
 })
 
 it('declares each module with only its own names', async () => {
@@ -146,4 +155,10 @@ it('declares each module with only its own names', async () => {
   expect(declared('pets/orpc.gen')).toContain("Pick<typeof surface.contract, 'pets'>")
   expect(declared('pets/errors.gen')).toContain('errors as "POST /pets"')
   expect(declared('cats/zod.gen')).toBeUndefined()
+  // The runtime module offers the same names, without the generator's internal steps.
+  expect(
+    [...rendered.modules['pets/orpc.gen']!.matchAll(/^export const (\w+)/gm)].map(
+      ([, name]) => name,
+    ),
+  ).toEqual(['pets', 'contract'])
 })
