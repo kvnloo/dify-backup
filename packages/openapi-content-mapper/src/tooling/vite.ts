@@ -1,4 +1,4 @@
-import type { Plugin, ViteDevServer } from 'vite'
+import type { Plugin, Rolldown, ViteDevServer } from 'vite'
 import { createHash } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
@@ -35,19 +35,16 @@ export function openapi(
     watchedDirectories.add(directory)
     server.watcher.add(directory)
   }
-  async function compile(
-    fileName: string,
-    resolveModule: (specifier: string, importer: string) => Promise<string | undefined>,
-  ) {
+  async function compile(fileName: string, context: Pick<Rolldown.PluginContext, 'resolve'>) {
     return compileRuntime(
       await readFile(fileName, 'utf8'),
       fileName,
       options.runtime?.(fileName),
       await loadOperationConfigs(fileName, async (specifier, importer) => {
-        const resolved = await resolveModule(specifier, importer)
-        if (!resolved)
+        const resolved = await context.resolve(specifier, importer, { skipSelf: true })
+        if (!resolved || resolved.external)
           throw new Error(`Cannot inspect sidecar re-export ${specifier} from ${importer}`)
-        return resolved
+        return resolved.id
       }),
     )
   }
@@ -67,10 +64,7 @@ export function openapi(
               async load(id) {
                 include.lastIndex = 0
                 if (id.includes('?') || !include.test(id)) return
-                const render = await compile(id, async (specifier, importer) => {
-                  const resolved = await this.resolve(specifier, importer, { skipSelf: true })
-                  return resolved?.external === false ? resolved.id : undefined
-                })
+                const render = await compile(id, this)
                 return { code: render.singleModule(), moduleType: 'js' }
               },
             },
@@ -127,10 +121,7 @@ export function openapi(
       this.addWatchFile(fileName)
       let render = cache.get(fileName)
       if (!render) {
-        render = await compile(fileName, async (specifier, importer) => {
-          const resolved = await this.resolve(specifier, importer, { skipSelf: true })
-          return resolved?.external === false ? resolved.id : undefined
-        })
+        render = await compile(fileName, this)
         cache.set(fileName, render)
         const physical = await realpath(fileName)
         realPaths.set(fileName, physical)

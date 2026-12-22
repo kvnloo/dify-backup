@@ -81,6 +81,10 @@ export const consoleBrowserLink: ClientLink<ConsoleClientContext> = {
       (child, member) => ({ [member]: child }),
       procedure,
     )
-    return createBrowserLink(contract, loadConsoleErrorMap).call(path, input, options)
+    return createBrowserLink(contract, () => loadConsoleErrorMap(path[0]!, route)).call(
+      path,
+      input,
+      options,
+    )
   },
 }

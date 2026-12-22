@@ -1,27 +1,23 @@
 import type { ClientContext } from '@orpc/client'
 import type { StandardLinkInterceptorOptions } from '@orpc/client/standard'
 import type { AnyContractRouter, ErrorMap } from '@orpc/contract'
+import type { OperationRoute } from './operation-routes'
 import { errorLoaders } from '@dify/contracts/api/console/orpc.gen'
 import { ORPCError } from '@orpc/client'
-import { isContractProcedure, validateORPCError } from '@orpc/contract'
-import { operationRoute } from './operation-routes'
-
-type LoadErrorMap = (path: readonly string[]) => Promise<ErrorMap | undefined>
+import { getContractRouter, isContractProcedure, validateORPCError } from '@orpc/contract'
 
 /** The errors a compiled Console operation documents, without the rest of its contract. */
-export const loadConsoleErrorMap: LoadErrorMap = async (path) => {
-  const load = (errorLoaders as Partial<Record<string, (typeof errorLoaders)['apps']>>)[path[0]!]
-  const { method, path: route } = operationRoute(path)
-  return (await load?.())?.[`${method.toUpperCase()} ${route}`]
+export async function loadConsoleErrorMap(
+  segment: string,
+  { method, path }: OperationRoute,
+): Promise<ErrorMap | undefined> {
+  const load = (errorLoaders as Partial<Record<string, (typeof errorLoaders)['apps']>>)[segment]
+  return (await load?.())?.[`${method.toUpperCase()} ${path}`]
 }
 
 function contractErrorMap(contract: AnyContractRouter, path: readonly string[]) {
-  let node: unknown = contract
-  for (const key of path) {
-    if (typeof node !== 'object' || node === null) return undefined
-    node = (node as Record<string, unknown>)[key]
-  }
-  return isContractProcedure(node) ? node['~orpc'].errorMap : undefined
+  const procedure = getContractRouter(contract, path)
+  return isContractProcedure(procedure) ? procedure['~orpc'].errorMap : undefined
 }
 
 /**
@@ -34,8 +30,8 @@ function contractErrorMap(contract: AnyContractRouter, path: readonly string[]) 
  * an undefined error or document them on the backend error class.
  */
 export function validateDefinedErrors<TContext extends ClientContext>(
-  /** The contract, or a loader for the errors of one procedure. */
-  source: AnyContractRouter | LoadErrorMap,
+  /** The contract, or a loader for the errors of the only procedure the link calls. */
+  source: AnyContractRouter | (() => Promise<ErrorMap | undefined>),
 ) {
   return async ({
     next,
@@ -53,7 +49,7 @@ export function validateDefinedErrors<TContext extends ClientContext>(
       // Errors that fail to load must not replace the original HTTP error.
       const errorMap =
         typeof source === 'function'
-          ? await source(path).catch(() => undefined)
+          ? await source().catch(() => undefined)
           : contractErrorMap(source, path)
       if (!errorMap) throw error
       throw await validateORPCError(errorMap, error)

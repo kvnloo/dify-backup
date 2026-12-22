@@ -569,8 +569,8 @@ pnpm --filter @dify/openapi-content-mapper build
 pnpm --filter @dify/openapi-content-mapper check:console
 ```
 
-No running API, database or private source checkout is needed. `compose:console` now
-prints the composed OpenAPI JSON to stdout instead of creating a file.
+No running API, database or private source checkout is needed. `compose:console` prints
+the composed OpenAPI JSON to stdout.
 
 Open [the real Dify type examples] to inspect dataset
 models, list/create inputs and outputs, and multipart file uploads. The example

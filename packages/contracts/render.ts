@@ -145,6 +145,8 @@ function errorSchemas(zod: string, names: Iterable<string>) {
     .join('')
 }
 
+const noErrors = 'export {}\n'
+
 /** Adds what `@hey-api/openapi-ts` cannot express: typed SSE outputs and documented errors. */
 function completeContract(
   source: { orpc: string; zod: string },
@@ -208,7 +210,7 @@ function completeContract(
     orpc: importErrors + orpc,
     errors: imports.size
       ? `import * as z from 'zod';\n${errorSchemas(source.zod, imports)}${errors.join('\n')}\n`
-      : 'export {}\n',
+      : noErrors,
   }
 }
 
@@ -323,12 +325,9 @@ export async function renderConsole(
         `  ${name}: () => import('./${directory}/orpc.gen').then(({ ${name} }) => ({ ${name} })),`,
     )
     .join('\n')}\n}\n`
-  modules['orpc.gen'] += `export const errorLoaders = {\n${parts
-    .flatMap(({ generated }, index) =>
-      generated.errors.startsWith('export {}')
-        ? []
-        : `  ${segments[index]!.name}: () => import('./${segments[index]!.directory}/errors.gen'),`,
-    )
+  modules['orpc.gen'] += `export const errorLoaders = {\n${segments
+    .filter(({ directory }) => modules[`${directory}/errors.gen`] !== noErrors)
+    .map(({ directory, name }) => `  ${name}: () => import('./${directory}/errors.gen'),`)
     .join('\n')}\n}\n`
   modules['router.gen'] = [
     ...segments.map(({ directory, name }) => `import { ${name} } from './${directory}/orpc.gen'`),
@@ -361,7 +360,7 @@ export async function renderApi(source: SwaggerDocument): Promise<RenderedSurfac
 
 export async function renderEnterprise(document: SwaggerDocument): Promise<RenderedSurface> {
   const { links, ...files } = await generate(createEnterpriseConfig(document), document)
-  return renderSingle({ ...files, errors: 'export {}\n' }, links)
+  return renderSingle({ ...files, errors: noErrors }, links)
 }
 
 function renderSingle(generated: Generated, links: Map<string, string>): RenderedSurface {

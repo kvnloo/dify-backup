@@ -25,7 +25,7 @@ The first render after a backend change takes about 11 seconds. Results are cach
 `DIFY_OPENAPI_DOCUMENTS` to a file written by:
 
 ```sh
-uv run --project api python api/dev/export_contract_documents.py --console > documents.json
+uv run --project api python api/dev/export_contract_documents.py > documents.json
 ```
 
 `web/Dockerfile` does this in its `schemas` stage.

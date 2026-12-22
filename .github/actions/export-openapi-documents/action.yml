@@ -27,6 +27,6 @@ runs:
       run: |
         path="$RUNNER_TEMP/openapi-documents/openapi-documents.json"
         mkdir -p "$(dirname "$path")"
-        uv run --project api --frozen --no-sync python api/dev/export_contract_documents.py --console > "$path"
+        uv run --project api --frozen --no-sync python api/dev/export_contract_documents.py > "$path"
         echo "path=$path" >> "$GITHUB_OUTPUT"
         echo "DIFY_OPENAPI_DOCUMENTS=$path" >> "$GITHUB_ENV"

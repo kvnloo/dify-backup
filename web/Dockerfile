@@ -46,7 +46,7 @@ COPY dify-agent/pyproject.toml dify-agent/README.md dify-agent/
 COPY dify-agent/src dify-agent/src
 RUN uv sync --project api --frozen --no-dev --group evaluation
 COPY api api
-RUN uv run --project api --frozen --no-sync python api/dev/export_contract_documents.py --console > /openapi-documents.json
+RUN uv run --project api --frozen --no-sync python api/dev/export_contract_documents.py > /openapi-documents.json
 
 
 # build resources

@@ -10,9 +10,7 @@ import { build } from 'vite'
 import { loadConsoleDocument } from '../../contracts/scripts/compose-console-openapi.mjs'
 import { openapi } from '../dist/tooling/vite.js'
 
-// Operation names are exported as `METHOD /path`; the maps also have identifier names.
 const errorNames = Object.keys(consoleErrors)
-  .filter((name) => name.includes(' '))
   .map((name) => JSON.stringify(name))
   .join(', ')
 

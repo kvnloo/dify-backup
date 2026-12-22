@@ -62,7 +62,7 @@ describe('console link error validation', () => {
 
     const documented = new ORPCError('draft_workflow_not_sync', { status: 409 })
     expect(await validate(documented)).toMatchObject({ defined: true })
-    expect(load).toHaveBeenCalledExactlyOnceWith(['drafts', 'sync'])
+    expect(load).toHaveBeenCalledOnce()
 
     load.mockRejectedValueOnce(new Error('chunk failed to load'))
     expect(await validate(documented)).toBe(documented)

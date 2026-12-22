@@ -38,7 +38,7 @@ test('standalone error maps preserve every Console status, code and validated pa
     }
   }
   await walk(consoleRouterContract)
-  assert.equal(operations, Object.keys(maps).filter((name) => name.includes(' ')).length)
+  assert.equal(operations, Object.keys(maps).length)
   assert(operations > 0)
   t.diagnostic(`${operations} operation maps, ${cases} payload comparisons`)
 })
