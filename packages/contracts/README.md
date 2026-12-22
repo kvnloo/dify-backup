@@ -1,0 +1,58 @@
+# @dify/contracts
+
+API types, Zod schemas and oRPC contracts for Dify's frontend packages. The modules under
+`api/*`, `enterprise/*` and `enterprise-app-deploy/*` are **rendered from the backend's OpenAPI
+schemas and never written to the repository**. Import them as before:
+
+```ts
+import type { TagResponse } from '@dify/contracts/api/console/tags/types.gen'
+import { zTagResponse } from '@dify/contracts/api/console/tags/zod.gen'
+```
+
+`marketplace.ts` and `sso.ts` are maintained by hand.
+
+## Requirements
+
+Rendering the Community schemas imports the backend code, so it needs the Python environment but no
+running API or database:
+
+```sh
+uv sync --project api
+```
+
+The first render after a backend change takes about 11 seconds. Results are cached by content in
+`node_modules/.cache/contracts`; the cache is safe to delete. A build without Python can set
+`DIFY_OPENAPI_DOCUMENTS` to a file written by:
+
+```sh
+uv run --project api python api/dev/export_contract_documents.py --console > documents.json
+```
+
+`web/Dockerfile` does this in its `schemas` stage.
+
+## How modules are served
+
+| Consumer   | Entry                                                            |
+| ---------- | ---------------------------------------------------------------- |
+| TypeScript | `surfaces/*.openapi-types`, through the [OpenAPI content mapper] |
+| Vite       | `contracts()` from `@dify/contracts/vite`                        |
+| Node.js    | `node --import @dify/contracts/register app.ts`                  |
+
+A TypeScript project lists the surfaces in its `contentMappers` options and passes
+`--runExternalCode`; see [web/tsconfig.json](../../web/tsconfig.json). TypeScript sees one module per
+surface, so every Console segment offers the names of all segments. At runtime each segment remains
+a separate module.
+
+When a type is wrong, fix the backend schema. There is nothing to regenerate or commit.
+
+## Enterprise snapshots
+
+`generated/enterprise*/openapi.gen.json` are the only tracked specifications, because this
+repository cannot read the private Enterprise sources. Refresh them from a matching checkout:
+
+```sh
+DIFY_ENTERPRISE_SERVER=/path/to/dify-enterprise/server pnpm -C packages/contracts gen-enterprise-contract
+DIFY_ENTERPRISE_SERVER=/path/to/dify-enterprise/server pnpm -C packages/contracts gen-enterprise-app-deploy-contract
+```
+
+[OpenAPI content mapper]: ../openapi-content-mapper/README.md

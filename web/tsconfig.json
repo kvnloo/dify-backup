@@ -16,7 +16,10 @@
   "contentMappers": [
     {
       "package": "@dify/openapi-content-mapper",
-      "extensions": [".openapi", ".openapi-source", ".openapi-types"]
+      "extensions": [".openapi", ".openapi-source", ".openapi-types"],
+      "options": {
+        "sources": ["../packages/contracts/surfaces/*.openapi-types"]
+      }
     }
   ]
 }

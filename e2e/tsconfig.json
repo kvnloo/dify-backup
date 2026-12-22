@@ -17,5 +17,14 @@
     "./.auth",
     "./cucumber-report",
     "./.logs"
+  ],
+  "contentMappers": [
+    {
+      "package": "../packages/openapi-content-mapper",
+      "extensions": [".openapi-types"],
+      "options": {
+        "sources": ["../packages/contracts/surfaces/*.openapi-types"]
+      }
+    }
   ]
 }

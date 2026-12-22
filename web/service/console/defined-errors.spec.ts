@@ -1,6 +1,6 @@
 import { ORPCError } from '@orpc/client'
 import { oc } from '@orpc/contract'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it, vi } from 'vite-plus/test'
 import { validateDefinedErrors } from './defined-errors'
 
 const contract = {
@@ -44,5 +44,27 @@ describe('console link error validation', () => {
     ).toMatchObject({
       defined: false,
     })
+  })
+
+  it('loads the contract only for errors it could document', async () => {
+    const load = vi.fn(async () => contract)
+    const validate = (error: Error) =>
+      validateDefinedErrors(load)({
+        context: {},
+        input: undefined,
+        path: ['drafts', 'sync'],
+        next: () => Promise.reject(error),
+      }).catch((rejected: unknown) => rejected)
+
+    const outage = new ORPCError('SERVICE_UNAVAILABLE', { status: 503 })
+    expect(await validate(outage)).toBe(outage)
+    expect(load).not.toHaveBeenCalled()
+
+    const documented = new ORPCError('draft_workflow_not_sync', { status: 409 })
+    expect(await validate(documented)).toMatchObject({ defined: true })
+    expect(load).toHaveBeenCalledExactlyOnceWith('drafts')
+
+    load.mockRejectedValueOnce(new Error('chunk failed to load'))
+    expect(await validate(documented)).toBe(documented)
   })
 })

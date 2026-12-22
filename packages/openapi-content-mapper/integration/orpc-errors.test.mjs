@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { consoleRouterContract } from '../../contracts/console.ts'
-import * as maps from '../../contracts/generated/api/console/errors.gen.ts'
+import * as maps from '@dify/contracts/api/console/errors.gen'
+import { consoleRouterContract } from '@dify/contracts/console'
 
 test('standalone error maps preserve every Console status, code and validated payload', async (t) => {
   let operations = 0
@@ -38,7 +38,7 @@ test('standalone error maps preserve every Console status, code and validated pa
     }
   }
   await walk(consoleRouterContract)
-  assert.equal(operations, Object.keys(maps).length)
+  assert.equal(operations, Object.keys(maps).filter((name) => name.includes(' ')).length)
   assert(operations > 0)
   t.diagnostic(`${operations} operation maps, ${cases} payload comparisons`)
 })

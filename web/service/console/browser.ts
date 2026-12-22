@@ -1,16 +1,18 @@
-import type { ClientLink } from '@orpc/client'
+import type { ClientLink, ClientOptions, HTTPMethod, HTTPPath } from '@orpc/client'
 import type { AnyContractRouter } from '@orpc/contract'
 import type { ConsoleClientContext } from './index'
 import type { OnUploadProgress } from '@/service/xhr-fetch'
 import { onError } from '@orpc/client'
+import { oc } from '@orpc/contract'
 import { OpenAPILink } from '@orpc/openapi-client/fetch'
 import { API_PREFIX } from '@/config'
 // oxlint-disable-next-line no-restricted-imports -- The Console HTTP adapter must preserve existing auth refresh, CSRF, and error handling.
 import { request } from '@/service/base'
 import { reportClientError } from '@/service/client-error'
-import { createConsoleContractLink } from './contract-loader'
+import { loadConsoleContractForSegment } from './contract-loader'
 import { validateDefinedErrors } from './defined-errors'
 import { normalizeConsoleOpenAPIURL } from './openapi-url'
+import { operationRoute } from './operation-routes'
 
 type ConsoleTransportOptions = {
   handleUnauthorizedLocally?: boolean
@@ -53,8 +55,33 @@ export function createBrowserLink(contract: AnyContractRouter): ClientLink<Conso
       }
       return response
     },
-    interceptors: [validateDefinedErrors(contract), onError((error) => reportClientError(error))],
+    interceptors: [
+      validateDefinedErrors(loadConsoleContractForSegment),
+      onError((error) => reportClientError(error)),
+    ],
   })
 }
 
-export const consoleBrowserLink = createConsoleContractLink(createBrowserLink)
+/**
+ * Calls one compiled operation. Only its method and path are needed to build the request, so the
+ * contract with its response schemas loads only to validate an error.
+ */
+export const consoleBrowserLink: ClientLink<ConsoleClientContext> = {
+  call(
+    path: readonly string[],
+    input: unknown,
+    options: ClientOptions<ConsoleClientContext>,
+  ): Promise<unknown> {
+    const route = operationRoute(path)
+    const procedure = oc.route({
+      method: route.method.toUpperCase() as HTTPMethod,
+      path: route.path as HTTPPath,
+      inputStructure: 'detailed',
+    })
+    const contract = path.reduceRight<AnyContractRouter>(
+      (child, member) => ({ [member]: child }),
+      procedure,
+    )
+    return createBrowserLink(contract).call(path, input, options)
+  },
+}

@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
+import * as consoleErrors from '@dify/contracts/api/console/errors.gen'
+import { contracts } from '@dify/contracts/vite'
 import { build } from 'vite'
 import { loadConsoleDocument } from '../../contracts/scripts/compose-console-openapi.mjs'
 import { openapi } from '../dist/tooling/vite.js'
 
-const repository = resolve(import.meta.dirname, '../../..')
+// Operation names are exported as `METHOD /path`; the maps also have identifier names.
+const errorNames = Object.keys(consoleErrors)
+  .filter((name) => name.includes(' '))
+  .map((name) => JSON.stringify(name))
+  .join(', ')
 
 test('a standalone metadata consumer prunes every unused console operation', async (t) => {
   const directory = await mkdtemp(join(import.meta.dirname, '.console-bundle-'))
@@ -38,7 +44,7 @@ export const metadataOptions = (input) => query.knowledgeFs.spaces.byControlSpac
     for (const document of [fullSpec, reduced]) {
       await writeFile(
         `${document}.errors.ts`,
-        `export * from ${JSON.stringify(join(repository, 'packages/contracts/generated/api/console/errors.gen.ts'))};`,
+        `export { ${errorNames} } from '@dify/contracts/api/console/errors.gen';`,
       )
       await writeFile(
         `${document}.queries.ts`,
@@ -52,6 +58,7 @@ export { defaults as 'GET ${path}' };`,
         root: directory,
         logLevel: 'silent',
         plugins: [
+          contracts(),
           ...(useReduced
             ? [
                 {
