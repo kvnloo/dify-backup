@@ -52,6 +52,18 @@ Tools on TypeScript 6 cannot run content mappers and would see `any`. Run
 
 When a type is wrong, fix the backend schema. There is nothing to regenerate or commit.
 
+## Reviewing contract changes
+
+CI compares the OpenAPI documents of a pull request that changes the backend with those of its base,
+and comments with the differences. To compare two exports locally:
+
+```sh
+node packages/contracts/scripts/compare-openapi-documents.ts before.json after.json report.md
+```
+
+"Potentially breaking" depends on the direction: a new required property matters in a request, and a
+property that became optional matters in a response. Enterprise snapshots are not compared.
+
 ## Enterprise snapshots
 
 `generated/enterprise*/openapi.gen.json` are the only tracked specifications, because this
