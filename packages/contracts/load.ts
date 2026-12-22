@@ -64,23 +64,13 @@ export function surfaceInputs(surface: Surface): string[] {
     exclude: (path) =>
       ignoredDirectories.has(path) || ignoredDirectories.has(path.split('/').at(-1)!),
   })
-  const configuration = [
-    'api/pyproject.toml',
-    'api/uv.lock',
-    'dify-agent/pyproject.toml',
-    '.env',
-    'api/.env',
-  ]
+  const configuration = ['api/pyproject.toml', 'api/uv.lock', 'dify-agent/pyproject.toml']
   return [...rendererFiles, ...[...python, ...configuration].sort().map((file) => join(repo, file))]
 }
-
-/** Settings that backend models read while they define their schemas. */
-export const schemaVariables = ['DATASET_DESCRIPTION_MAX_LENGTH']
 
 /** Identifies the rendered result by the content of its inputs. */
 function surfaceRevision(surface: Surface) {
   const hash = createHash('sha256')
-  for (const name of schemaVariables) hash.update(`${name}=${process.env[name] ?? ''}\0`)
   for (const file of surfaceInputs(surface)) {
     hash.update(`${file.replace(repo, '')}\0`)
     hash.update(existsSync(file) ? readFileSync(file) : '\0missing')

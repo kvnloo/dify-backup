@@ -32,4 +32,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    from dev.cached_console_openapi import ignore_local_settings
+
+    ignore_local_settings()
     main()
