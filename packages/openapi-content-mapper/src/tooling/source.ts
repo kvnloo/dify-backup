@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
+import { globSync, readFileSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -247,11 +247,7 @@ export async function refreshDocument(content: string, fileName: string): Promis
 }
 
 /** TS must know external inputs before transforming files, including on incremental builds. */
-export function sourceProject(
-  configFileName: unknown,
-  options: unknown,
-  bundledDirectory?: string,
-) {
+export function sourceProject(configFileName: unknown, options: unknown) {
   const config = options === undefined || options === null ? {} : record(options)
   const entries = strings(config.sources ?? [], 'options.sources')
   if (entries.length && typeof configFileName !== 'string')
@@ -260,19 +256,6 @@ export function sourceProject(
     typeof configFileName === 'string' && configFileName ? dirname(configFileName) : process.cwd()
   const registered = new Set<string>()
   const watchedFiles = new Set<string>()
-  // Workspace-only contract sources belong to this package, never the consumer.
-  // The published SDK has no contracts directory and needs no repository inputs.
-  if (bundledDirectory && existsSync(bundledDirectory)) {
-    watchedFiles.add(bundledDirectory)
-    for (const file of globSync('**/*.openapi-types', { cwd: bundledDirectory }).sort()) {
-      registered.add(resolve(bundledDirectory, file))
-      let parent = dirname(resolve(bundledDirectory, file))
-      while (parent !== bundledDirectory && parent !== dirname(parent)) {
-        watchedFiles.add(parent)
-        parent = dirname(parent)
-      }
-    }
-  }
   for (const entry of entries) {
     const base = globDirectory(entry, directory)
     if (base) {
