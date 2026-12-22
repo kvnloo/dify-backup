@@ -171,3 +171,49 @@ type MissingStatus = GetResponses[201];
   assert.throws(() => resolveDocument(readFileSync(source, 'utf8'), source), /non-empty typescript/)
   assert(transformSpec('{"typescript":42}', source).diagnostics)
 })
+
+test('global declarations explain the compiler option that they need', (t) => {
+  const dir = mkdtempSync(join(import.meta.dirname, '.declarations-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(
+    join(dir, 'export.mjs'),
+    `process.stdout.write(JSON.stringify({ typescript: "declare module 'virtual-pets' { export type Pet = string }" }))`,
+  )
+  writeFileSync(
+    join(dir, 'pets.openapi-types'),
+    JSON.stringify({ command: ['node', 'export.mjs'], inputs: ['export.mjs'] }),
+  )
+  writeFileSync(
+    join(dir, 'index.ts'),
+    `import './pets.openapi-types'\nimport type { Pet } from 'virtual-pets'\nexport const pet: Pet = 'cat'\n`,
+  )
+  const check = (options) => {
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: { strict: true, noEmit: true, target: 'ES2022', types: [], ...options },
+        contentMappers: [
+          {
+            package: root,
+            extensions: ['.openapi-types'],
+            options: { sources: ['./pets.openapi-types'] },
+          },
+        ],
+        files: ['index.ts'],
+      }),
+    )
+    return spawnSync(process.execPath, [compiler, '-p', dir, '--runExternalCode'], {
+      encoding: 'utf8',
+    })
+  }
+  const hint = /Set "moduleDetection": "auto"/
+  assert.match(check({ module: 'NodeNext' }).stdout, hint)
+  assert.match(
+    check({ module: 'preserve', moduleResolution: 'bundler', moduleDetection: 'force' }).stdout,
+    hint,
+  )
+  const nodeNext = check({ module: 'NodeNext', moduleDetection: 'auto' })
+  assert.equal(nodeNext.status, 0, nodeNext.stdout)
+  const bundler = check({ module: 'preserve', moduleResolution: 'bundler' })
+  assert.equal(bundler.status, 0, bundler.stdout)
+})
