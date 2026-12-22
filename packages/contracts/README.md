@@ -30,6 +30,9 @@ uv run --project api python api/dev/export_contract_documents.py > documents.jso
 
 `web/Dockerfile` does this in its `schemas` stage.
 
+The development server renders changed schemas in the background. Pages keep the previous contracts
+until then, reload only if the contracts differ, and are not affected by a backend that fails to load.
+
 ## How modules are served
 
 | Consumer   | Entry                                                            |

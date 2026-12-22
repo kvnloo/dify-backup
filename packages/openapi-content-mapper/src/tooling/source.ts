@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { record } from '../document.js'
 
 const sources = new Map<string, { identity: string; content: string }>()
@@ -155,29 +156,28 @@ export function inspectSource(
   }
 }
 
-export function resolveDocument(content: string, fileName: string) {
-  if (!isSource(fileName)) return { content, dependencies: [] as string[] }
-  const source = inspectSource(content, fileName)
-  const cached = sources.get(fileName)
-  if (cached?.identity === source.identity)
-    return { content: cached.content, dependencies: source.dependencies }
+function exporter(source: ReturnType<typeof inspectSource>) {
   const [executable, ...args] = source.command
-  let output: string
-  try {
-    output = execFileSync(executable === 'node' ? process.execPath : executable!, args, {
+  return {
+    file: executable === 'node' ? process.execPath : executable!,
+    args,
+    options: {
       cwd: source.cwd,
-      encoding: 'utf8',
+      encoding: 'utf8' as const,
       timeout: source.timeout,
       maxBuffer: 64 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-  } catch (error) {
-    throw new Error(
-      `OpenAPI export failed for ${fileName}: ${error instanceof Error ? error.message : String(error)}`,
-    )
+    },
   }
-  // Never cache empty/invalid stdout; exporter logs belong on stderr.
-  const document = record(JSON.parse(output))
+}
+
+const exportError = (fileName: string, error: unknown) =>
+  new Error(
+    `OpenAPI export failed for ${fileName}: ${error instanceof Error ? error.message : String(error)}`,
+  )
+
+/** Never cache empty/invalid stdout; exporter logs belong on stderr. */
+function cacheExport(fileName: string, identity: string, content: string) {
+  const document = record(JSON.parse(content))
   if (isTypeSource(fileName)) {
     if (typeof document.typescript !== 'string' || !document.typescript.trim())
       throw new Error(
@@ -185,8 +185,42 @@ export function resolveDocument(content: string, fileName: string) {
       )
   } else if (typeof document.openapi !== 'string' || !document.paths)
     throw new Error(`OpenAPI exporter for ${fileName} must write an OpenAPI document to stdout`)
-  sources.set(fileName, { identity: source.identity, content: output })
+  sources.set(fileName, { identity, content })
+}
+
+export function resolveDocument(
+  content: string,
+  fileName: string,
+  /** Accept an export of older inputs, because the caller refreshes it with `refreshDocument`. */
+  allowOutdated = false,
+) {
+  if (!isSource(fileName)) return { content, dependencies: [] as string[] }
+  const source = inspectSource(content, fileName)
+  const cached = sources.get(fileName)
+  if (cached && (allowOutdated || cached.identity === source.identity))
+    return { content: cached.content, dependencies: source.dependencies }
+  const { file, args, options } = exporter(source)
+  let output: string
+  try {
+    output = execFileSync(file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
+  } catch (error) {
+    throw exportError(fileName, error)
+  }
+  cacheExport(fileName, source.identity, output)
   return { content: output, dependencies: source.dependencies }
+}
+
+/** Runs a command source again without blocking. Returns whether its document changed. */
+export async function refreshDocument(content: string, fileName: string): Promise<boolean> {
+  const source = inspectSource(content, fileName)
+  const cached = sources.get(fileName)
+  if (cached?.identity === source.identity) return false
+  const { file, args, options } = exporter(source)
+  const { stdout } = await promisify(execFile)(file, args, options).catch((error: unknown) => {
+    throw exportError(fileName, error)
+  })
+  cacheExport(fileName, source.identity, stdout)
+  return cached?.content !== stdout
 }
 
 /** TS must know external inputs before transforming files, including on incremental builds. */

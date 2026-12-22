@@ -1,6 +1,6 @@
 import type { SwaggerDocument } from './api-documents.ts'
 import type { RenderedSurface, Surface } from './render.ts'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
@@ -15,6 +15,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 export const contractsRoot = import.meta.dirname
 const repo = resolve(contractsRoot, '../..')
@@ -170,26 +171,48 @@ export function writeLegacyTypes() {
     writeFileSync(join(directory, `${surface}.ts`), loadSurface(surface).typescript)
 }
 
-/** Forgets loaded contracts after an input changed. */
-export const resetSurfaces = () => loaded.clear()
+function readCache(surface: Surface): RenderedSurface | undefined {
+  const file = cacheFile(surface, surfaceRevision(surface))
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
+}
+
+const renderArguments = (surface: Surface) => [fileURLToPath(import.meta.url), surface]
+// A source edited before the renderer reads it gives the result a newer revision than requested.
+const unstableSources = (surface: Surface) =>
+  new Error(`The ${surface} schemas kept changing while their contracts were rendered`)
 
 /** Contracts of one surface, rendered from the current schemas and cached by content. */
 export function loadSurface(surface: Surface): RenderedSurface {
-  const known = loaded.get(surface)
-  if (known) return known
-  // A source edited before the renderer reads it gives the result a newer revision than requested.
-  for (let attempt = 0; attempt < renderAttempts; attempt++) {
-    const file = cacheFile(surface, surfaceRevision(surface))
-    if (existsSync(file)) {
-      const rendered: RenderedSurface = JSON.parse(readFileSync(file, 'utf8'))
-      loaded.set(surface, rendered)
-      return rendered
-    }
-    execFileSync(process.execPath, [fileURLToPath(import.meta.url), surface], {
-      stdio: ['ignore', 'ignore', 'inherit'],
-    })
+  let rendered = loaded.get(surface)
+  for (let attempt = 0; !rendered && attempt < renderAttempts; attempt++) {
+    rendered = readCache(surface)
+    if (!rendered)
+      execFileSync(process.execPath, renderArguments(surface), {
+        stdio: ['ignore', 'ignore', 'inherit'],
+      })
   }
-  throw new Error(`The ${surface} schemas kept changing while their contracts were rendered`)
+  if (!rendered) throw unstableSources(surface)
+  loaded.set(surface, rendered)
+  return rendered
+}
+
+/**
+ * Renders a loaded surface again without blocking, and returns the names of its changed modules.
+ * The previous contracts stay available until then, and remain if the backend cannot be exported.
+ */
+export async function refreshSurface(surface: Surface): Promise<string[]> {
+  for (let attempt = 0; attempt < renderAttempts; attempt++) {
+    const rendered = readCache(surface)
+    if (rendered) {
+      const previous = loaded.get(surface)?.modules ?? {}
+      loaded.set(surface, rendered)
+      return Object.keys({ ...previous, ...rendered.modules }).filter(
+        (module) => previous[module] !== rendered.modules[module],
+      )
+    }
+    await promisify(execFile)(process.execPath, renderArguments(surface))
+  }
+  throw unstableSources(surface)
 }
 
 const specifierPattern =
