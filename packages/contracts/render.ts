@@ -323,6 +323,13 @@ export async function renderConsole(
         `  ${name}: () => import('./${directory}/orpc.gen').then(({ ${name} }) => ({ ${name} })),`,
     )
     .join('\n')}\n}\n`
+  modules['orpc.gen'] += `export const errorLoaders = {\n${parts
+    .flatMap(({ generated }, index) =>
+      generated.errors.startsWith('export {}')
+        ? []
+        : `  ${segments[index]!.name}: () => import('./${segments[index]!.directory}/errors.gen'),`,
+    )
+    .join('\n')}\n}\n`
   modules['router.gen'] = [
     ...segments.map(({ directory, name }) => `import { ${name} } from './${directory}/orpc.gen'`),
     "import { contract as enterprise } from '@dify/contracts/enterprise/orpc.gen'",
@@ -339,6 +346,7 @@ export async function renderConsole(
         "import { contract as enterprise } from '@dify/contracts/enterprise/orpc.gen'",
         `export const contract = { ${names} }`,
         'export const consoleRouterContract = { enterprise, ...contract }',
+        "export declare const errorLoaders: { [Segment in keyof typeof contract]?: () => Promise<Record<string, import('@orpc/contract').ErrorMap>> }",
         'export declare const contractLoaders: { [Segment in keyof typeof contract]: () => Promise<Pick<typeof contract, Segment>> }',
         '',
       ].join('\n'),

@@ -9,8 +9,7 @@ import { API_PREFIX } from '@/config'
 // oxlint-disable-next-line no-restricted-imports -- The Console HTTP adapter must preserve existing auth refresh, CSRF, and error handling.
 import { request } from '@/service/base'
 import { reportClientError } from '@/service/client-error'
-import { loadConsoleContractForSegment } from './contract-loader'
-import { validateDefinedErrors } from './defined-errors'
+import { loadConsoleErrorMap, validateDefinedErrors } from './defined-errors'
 import { normalizeConsoleOpenAPIURL } from './openapi-url'
 import { operationRoute } from './operation-routes'
 
@@ -35,7 +34,10 @@ export function fetchWithConsoleSession(
   })
 }
 
-export function createBrowserLink(contract: AnyContractRouter): ClientLink<ConsoleClientContext> {
+export function createBrowserLink(
+  contract: AnyContractRouter,
+  errors: Parameters<typeof validateDefinedErrors>[0] = contract,
+): ClientLink<ConsoleClientContext> {
   return new OpenAPILink<ConsoleClientContext>(contract, {
     url: () => new URL(API_PREFIX, window.location.origin),
     fetch: async (input, init, options) => {
@@ -55,16 +57,13 @@ export function createBrowserLink(contract: AnyContractRouter): ClientLink<Conso
       }
       return response
     },
-    interceptors: [
-      validateDefinedErrors(loadConsoleContractForSegment),
-      onError((error) => reportClientError(error)),
-    ],
+    interceptors: [validateDefinedErrors(errors), onError((error) => reportClientError(error))],
   })
 }
 
 /**
- * Calls one compiled operation. Only its method and path are needed to build the request, so the
- * contract with its response schemas loads only to validate an error.
+ * Calls one compiled operation. Only its method and path are needed to build the request, and its
+ * documented errors load only after a request fails.
  */
 export const consoleBrowserLink: ClientLink<ConsoleClientContext> = {
   call(
@@ -82,6 +81,6 @@ export const consoleBrowserLink: ClientLink<ConsoleClientContext> = {
       (child, member) => ({ [member]: child }),
       procedure,
     )
-    return createBrowserLink(contract).call(path, input, options)
+    return createBrowserLink(contract, loadConsoleErrorMap).call(path, input, options)
   },
 }

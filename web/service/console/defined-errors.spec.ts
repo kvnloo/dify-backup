@@ -46,8 +46,8 @@ describe('console link error validation', () => {
     })
   })
 
-  it('loads the contract only for errors it could document', async () => {
-    const load = vi.fn(async () => contract)
+  it('loads documented errors only for errors they could match', async () => {
+    const load = vi.fn(async () => contract.drafts.sync['~orpc'].errorMap)
     const validate = (error: Error) =>
       validateDefinedErrors(load)({
         context: {},
@@ -62,7 +62,7 @@ describe('console link error validation', () => {
 
     const documented = new ORPCError('draft_workflow_not_sync', { status: 409 })
     expect(await validate(documented)).toMatchObject({ defined: true })
-    expect(load).toHaveBeenCalledExactlyOnceWith('drafts')
+    expect(load).toHaveBeenCalledExactlyOnceWith(['drafts', 'sync'])
 
     load.mockRejectedValueOnce(new Error('chunk failed to load'))
     expect(await validate(documented)).toBe(documented)

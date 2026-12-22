@@ -20,8 +20,8 @@ transport for the Python Console API.
 
 `#console-client` resolves to [routes.openapi-source], which exports the contract's methods and
 paths at build time. The OpenAPI Vite plugin compiles each operation into its own module, so a page
-downloads only the operations it uses and no contract schemas. The contract loads only to validate
-an error with a documented code. Types still come from `@dify/contracts`.
+downloads only the operations it uses and no contract schemas. An operation's documented errors load
+only after a request fails with one of their codes. Types still come from `@dify/contracts`.
 
 A whole client or a large namespace kept as a value keeps all of its operations in the bundle:
 
