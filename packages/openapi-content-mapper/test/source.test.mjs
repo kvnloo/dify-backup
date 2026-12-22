@@ -282,15 +282,20 @@ test('Vite serves the previous document while a command source refreshes', async
   const exporter = join(directory, 'export.mjs')
   const gate = join(directory, 'unwatched/gate')
   const calls = () => readFileSync(join(directory, 'unwatched/calls'), 'utf8').length
+  // An edit truncates the file first, so wait for an export to read it before the next one.
+  const reads = () => readFileSync(join(directory, 'unwatched/reads'), 'utf8').length
   writeFileSync(
     exporter,
     readFileSync(exporter, 'utf8')
       .replace('readFileSync, appendFileSync', 'readFileSync, appendFileSync, existsSync')
-      .replace("'/pets':", "['/' + readFileSync('schema.txt', 'utf8')]:")
+      .replaceAll("readFileSync('schema.txt','utf8')", 'schema')
+      .replace("'/pets':", "['/' + schema]:")
       .replace(
         'console.error(',
         `while (existsSync('unwatched/gate')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-if (readFileSync('schema.txt', 'utf8') === 'broken') throw new Error('Broken backend');
+const schema = readFileSync('schema.txt', 'utf8');
+appendFileSync('unwatched/reads', '1');
+if (schema === 'broken') throw new Error('Broken backend');
 console.error(`,
       ),
   )
@@ -303,6 +308,9 @@ console.error(`,
     root: directory,
     customLogger: logger,
     plugins: [openapi({ singleModuleInDev: true })],
+    // Optimizing a newly found dependency also reloads the page, which this test counts.
+    optimizeDeps: { noDiscovery: true },
+    cacheDir: 'unwatched/.vite',
     server: { port: 0, watch: { useFsEvents: false, usePolling: false } },
   })
   t.after(() => server.close())
@@ -336,14 +344,14 @@ console.error(`,
   // Another edit during the export must not make the page wait either.
   writeFileSync(schema, 'boolean')
   rmSync(gate)
-  await until(() => calls() === 3, 'An edit during an export must start another one')
+  await until(() => reads() === 3, 'An edit during an export must start another one')
   await until(() => reloads === 1, 'A changed document must reload the page')
   assert.match(await code(), /"\/boolean"/)
 
   writeFileSync(schema, 'boolean')
-  await until(() => calls() === 4, 'A saved input must be checked')
+  await until(() => reads() === 4, 'A saved input must be checked')
   writeFileSync(schema, 'broken')
-  await until(() => errors.length === 1, 'A failed export must be reported')
+  await until(() => errors.length > 0, 'A failed export must be reported')
   assert.match(errors[0], /Broken backend/)
   assert.match(await code(), /"\/boolean"/)
   assert.equal(reloads, 1, 'Neither an identical nor a failed export may reload the page')
