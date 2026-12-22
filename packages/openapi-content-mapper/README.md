@@ -435,6 +435,10 @@ is watched and included in cache invalidation. For example:
 }
 ```
 
+Descriptors that need different parts of one export can set `select`. Their exporter then writes an
+object of documents, such as `{"types":{"typescript":"…"},"modules":{"typescript":"…"}}`, and runs
+once for all descriptors with the same command and inputs.
+
 ### Document configuration
 
 Place `pets.openapi.yaml.config.ts` next to `pets.openapi.yaml`:

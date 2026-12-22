@@ -217,3 +217,38 @@ test('global declarations explain the compiler option that they need', (t) => {
   const bundler = check({ module: 'preserve', moduleResolution: 'bundler' })
   assert.equal(bundler.status, 0, bundler.stdout)
 })
+
+test('descriptors that select documents of one command share its export', (t) => {
+  const dir = mkdtempSync(join(import.meta.dirname, '.selected-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'unwatched'))
+  writeFileSync(join(dir, 'input.txt'), 'string')
+  writeFileSync(
+    join(dir, 'export.mjs'),
+    `import { appendFileSync, readFileSync } from 'node:fs'
+appendFileSync('unwatched/calls', '1')
+const type = readFileSync('input.txt', 'utf8')
+process.stdout.write(JSON.stringify({
+  types: { typescript: 'export type Pet = ' + type },
+  modules: { typescript: 'export type Module = ' + type },
+}))`,
+  )
+  const resolveSelected = (select) =>
+    resolveDocument(
+      JSON.stringify({
+        command: ['node', 'export.mjs'],
+        inputs: ['input.txt', 'export.mjs'],
+        select,
+      }),
+      join(dir, `${select}.openapi-types`),
+    ).content
+  const calls = () => readFileSync(join(dir, 'unwatched/calls'), 'utf8').length
+  assert.equal(resolveSelected('types'), '{"typescript":"export type Pet = string"}')
+  assert.equal(resolveSelected('modules'), '{"typescript":"export type Module = string"}')
+  assert.equal(calls(), 1)
+  writeFileSync(join(dir, 'input.txt'), 'number')
+  assert.match(resolveSelected('modules'), /Module = number/)
+  assert.match(resolveSelected('types'), /Pet = number/)
+  assert.equal(calls(), 2)
+  assert.throws(() => resolveSelected('missing'), /wrote no missing document/)
+})

@@ -7,6 +7,8 @@ import { promisify } from 'node:util'
 import { record } from '../document.js'
 
 const sources = new Map<string, { identity: string; content: string }>()
+/** The latest result of each command whose descriptors `select` different documents. */
+const sharedExports = new Map<string, { identity: string; output: string }>()
 const physicalPath = (file: string) => (file.startsWith('file:') ? fileURLToPath(file) : file)
 export const isTypeSource = (file: string) => file.endsWith('.openapi-types')
 export const isSource = (file: string) => file.endsWith('.openapi-source') || isTypeSource(file)
@@ -53,7 +55,7 @@ function globDirectory(pattern: string, cwd: string): string | undefined {
   return resolve(cwd, /[/\\]$/.test(prefix) ? prefix : dirname(prefix))
 }
 
-type InputSnapshot = { dependencies: string[]; identity: string }
+export type InputSnapshot = { dependencies: string[]; identity: string }
 
 function inspectInputs(config: Record<string, unknown>, cwd: string): InputSnapshot {
   const inputs = strings(config.inputs, 'inputs')
@@ -127,6 +129,9 @@ export function inspectSource(
   const command = strings(config.command, 'command')
   if (!command.length) throw new Error('command must contain an executable')
   const args = strings(config.args ?? [], 'args')
+  const { select } = config
+  if (select !== undefined && (typeof select !== 'string' || !select))
+    throw new Error('select must be a non-empty property name')
   const timeout = config.timeoutMs ?? 60000
   if (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout <= 0)
     throw new Error('timeoutMs must be a positive integer')
@@ -150,6 +155,8 @@ export function inspectSource(
   return {
     command: [...command, ...args],
     cwd,
+    select,
+    inputs: inputs.identity,
     timeout,
     dependencies: [...new Set([...descriptors.keys(), ...inputs.dependencies])].sort(),
     identity: hash.digest('hex'),
@@ -175,6 +182,13 @@ const exportError = (fileName: string, error: unknown) =>
     `OpenAPI export failed for ${fileName}: ${error instanceof Error ? error.message : String(error)}`,
   )
 
+function selectDocument(output: string, select: string | undefined, fileName: string) {
+  if (select === undefined) return output
+  const document = record(JSON.parse(output))[select]
+  if (!document) throw new Error(`The exporter for ${fileName} wrote no ${select} document`)
+  return JSON.stringify(document)
+}
+
 /** Never cache empty/invalid stdout; exporter logs belong on stderr. */
 function cacheExport(fileName: string, identity: string, content: string) {
   const document = record(JSON.parse(content))
@@ -193,21 +207,29 @@ export function resolveDocument(
   fileName: string,
   /** Accept an export of older inputs, because the caller refreshes it with `refreshDocument`. */
   allowOutdated = false,
+  inputSnapshots?: Map<string, InputSnapshot>,
 ) {
   if (!isSource(fileName)) return { content, dependencies: [] as string[] }
-  const source = inspectSource(content, fileName)
+  const source = inspectSource(content, fileName, inputSnapshots)
   const cached = sources.get(fileName)
   if (cached && (allowOutdated || cached.identity === source.identity))
     return { content: cached.content, dependencies: source.dependencies }
   const { file, args, options } = exporter(source)
+  const command = JSON.stringify([source.cwd, source.command])
+  const shared = source.select === undefined ? undefined : sharedExports.get(command)
   let output: string
-  try {
-    output = execFileSync(file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
-  } catch (error) {
-    throw exportError(fileName, error)
+  if (shared?.identity === source.inputs) output = shared.output
+  else {
+    try {
+      output = execFileSync(file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (error) {
+      throw exportError(fileName, error)
+    }
+    if (source.select !== undefined) sharedExports.set(command, { identity: source.inputs, output })
   }
-  cacheExport(fileName, source.identity, output)
-  return { content: output, dependencies: source.dependencies }
+  const selected = selectDocument(output, source.select, fileName)
+  cacheExport(fileName, source.identity, selected)
+  return { content: selected, dependencies: source.dependencies }
 }
 
 /** Runs a command source again without blocking. Returns whether its document changed. */
@@ -219,8 +241,9 @@ export async function refreshDocument(content: string, fileName: string): Promis
   const { stdout } = await promisify(execFile)(file, args, options).catch((error: unknown) => {
     throw exportError(fileName, error)
   })
-  cacheExport(fileName, source.identity, stdout)
-  return cached?.content !== stdout
+  const selected = selectDocument(stdout, source.select, fileName)
+  cacheExport(fileName, source.identity, selected)
+  return cached?.content !== selected
 }
 
 /** TS must know external inputs before transforming files, including on incremental builds. */
@@ -273,5 +296,10 @@ export function sourceProject(
     hash.update(source.identity)
     for (const dependency of source.dependencies) watchedFiles.add(dependency)
   }
-  return { registered, configIdentity: hash.digest('hex'), watchedFiles: [...watchedFiles] }
+  return {
+    registered,
+    configIdentity: hash.digest('hex'),
+    watchedFiles: [...watchedFiles],
+    inputSnapshots,
+  }
 }

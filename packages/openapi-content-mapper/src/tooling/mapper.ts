@@ -62,7 +62,13 @@ async function dispatch(method: string, params: Record<string, unknown>): Promis
           throw new Error(
             `Register ${params.fileName} in contentMappers options.sources to track its backend inputs`,
           )
-        const { content } = resolveDocument(params.content, params.fileName)
+        const { content } = resolveDocument(
+          params.content,
+          params.fileName,
+          false,
+          // TypeScript opens the project again after a watched input changes.
+          projects.get(String(params.projectHandle))?.inputSnapshots,
+        )
         if (
           projects.get(String(params.projectHandle))?.forcesModules &&
           isTypeSource(params.fileName)
