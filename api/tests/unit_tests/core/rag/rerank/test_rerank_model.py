@@ -12,6 +12,8 @@ All tests use mocking to avoid external dependencies and ensure fast, reliable e
 Tests follow the Arrange-Act-Assert pattern for clarity.
 """
 
+import json
+import math
 from datetime import UTC, datetime
 from operator import itemgetter
 from unittest.mock import MagicMock, Mock, call, patch
@@ -1016,6 +1018,71 @@ class TestWeightRerankRunner:
                 mock_model_manager.return_value.get_model_instance.return_value
             )
             mock_cache_embedding.return_value.embed_query.assert_called_once_with("query")
+
+    @pytest.mark.parametrize(
+        ("query_vector", "doc_vector"),
+        [
+            ([0.0, 0.0], [1.0, 0.0]),
+            ([1.0, 0.0], [0.0, 0.0]),
+            ([0.0, 0.0], [0.0, 0.0]),
+        ],
+    )
+    def test_cosine_returns_zero_for_zero_norm_vectors(
+        self,
+        query_vector,
+        doc_vector,
+        weights_config,
+        mock_model_manager,
+        mock_cache_embedding,
+    ):
+        """Zero-norm query or document vectors must yield 0.0 instead of NaN."""
+        runner = WeightRerankRunner(tenant_id="tenant123", weights=weights_config)
+        documents = [Document(page_content="zero", vector=doc_vector)]
+        mock_cache_embedding.get_cached_query_embedding.return_value = query_vector
+
+        result = runner._calculate_cosine("tenant123", "query", documents, weights_config.vector_setting)
+
+        assert result == [0.0]
+        assert type(result[0]) is float
+        assert not math.isnan(result[0])
+
+    def test_weighted_rerank_zero_norm_document_respects_score_threshold_and_sorting(
+        self,
+        weights_config,
+        mock_model_manager,
+        mock_cache_embedding,
+        mock_jieba_handler,
+    ):
+        """A zero-norm embedding must not produce NaN that bypasses score_threshold."""
+        runner = WeightRerankRunner(tenant_id="tenant123", weights=weights_config)
+        mock_jieba_handler.return_value.extract_keywords.side_effect = [
+            ["python"],  # query
+            ["unrelated"],  # zero-norm doc
+            ["python"],  # matching doc
+            ["python"],  # second run query
+            ["unrelated"],  # second run zero-norm doc
+            ["python"],  # second run matching doc
+        ]
+        mock_cache_embedding.get_cached_query_embedding.return_value = [1.0, 0.0]
+
+        zero_doc = Document(page_content="unrelated", metadata={"doc_id": "zero"}, provider="dify", vector=[0.0, 0.0])
+        good_doc = Document(page_content="python", metadata={"doc_id": "good"}, provider="dify", vector=[1.0, 0.0])
+
+        filtered = runner.run(query="python", documents=[zero_doc, good_doc], score_threshold=0.5)
+        assert [doc.metadata["doc_id"] for doc in filtered] == ["good"]
+
+        zero_doc_unfiltered = Document(
+            page_content="unrelated", metadata={"doc_id": "zero"}, provider="dify", vector=[0.0, 0.0]
+        )
+        good_doc_unfiltered = Document(
+            page_content="python", metadata={"doc_id": "good"}, provider="dify", vector=[1.0, 0.0]
+        )
+        unfiltered = runner.run(query="python", documents=[zero_doc_unfiltered, good_doc_unfiltered])
+        assert [doc.metadata["doc_id"] for doc in unfiltered] == ["good", "zero"]
+        assert unfiltered[1].metadata["score"] == 0.0
+        assert all(math.isfinite(doc.metadata["score"]) for doc in unfiltered)
+        for doc in unfiltered:
+            json.dumps(doc.metadata, allow_nan=False)
 
     @pytest.fixture
     def sample_documents_with_vectors(self):
