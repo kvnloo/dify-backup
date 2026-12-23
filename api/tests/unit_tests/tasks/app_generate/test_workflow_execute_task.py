@@ -7,7 +7,7 @@ import queue
 import socket
 import uuid
 from collections.abc import Callable, Generator, Iterator, Mapping
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -19,8 +19,10 @@ from flask import Flask
 from pydantic import BaseModel
 from redis import Connection, ConnectionPool, Redis
 from redis import exceptions as redis_errors
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, event, select
+from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import ConnectionPoolEntry, PoolProxiedConnection
 
 from constants import UUID_NIL
 from context.connection_execution import ConnectionExecutionContext
@@ -85,6 +87,7 @@ from services.workflow.queue_dispatcher import QueuePriority
 from tasks.app_generate import workflow_execute_task as workflow_execute_task_module
 from tasks.app_generate.workflow_execute_task import (
     AppExecutionParams,
+    ResumeWorkflowPayload,
     _AppRunner,
     _get_trigger_resume_layers,
     _publish_streaming_response,
@@ -132,11 +135,6 @@ class _KnowledgeServicesStub:
 @dataclass(frozen=True, slots=True)
 class _ApplicationServicesStub:
     knowledge: _KnowledgeServicesStub
-
-
-@dataclass(frozen=True, slots=True)
-class _DatabaseStub:
-    engine: Engine
 
 
 @pytest.fixture(autouse=True)
@@ -427,7 +425,6 @@ def _dump_resumption_context(entity: AdvancedChatAppGenerateEntity | WorkflowApp
 
 def _pause_run(
     monkeypatch: pytest.MonkeyPatch,
-    engine: Engine,
     session_factory: sessionmaker[Session],
     entity: AdvancedChatAppGenerateEntity | WorkflowAppGenerateEntity,
     *,
@@ -449,7 +446,6 @@ def _pause_run(
     state = _dump_resumption_context(entity).encode()
     monkeypatch.setattr("repositories.sqlalchemy_api_workflow_run_repository.storage.load", lambda _key: state)
     module = workflow_execute_task_module
-    monkeypatch.setattr(module, "db", _DatabaseStub(engine=engine))
     calls: list[tuple[str, Mapping[str, object]]] = []
 
     def record_clear(task_id: str) -> None:
@@ -539,7 +535,6 @@ def test_app_runner_forwards_knowledge_retrieval_to_generator(
 
 def test_workflow_execution_task_runs_the_generator_with_the_payload(
     monkeypatch: pytest.MonkeyPatch,
-    sqlite_engine: Engine,
     sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
 ) -> None:
@@ -589,7 +584,6 @@ def test_workflow_execution_task_runs_the_generator_with_the_payload(
         }
 
     monkeypatch.setattr(WorkflowAppGenerator, "generate", generate)
-    monkeypatch.setattr(workflow_execute_task_module, "db", _DatabaseStub(engine=sqlite_engine))
 
     result = workflow_execute_task_module.workflow_based_app_execution_task.run(exec_params.model_dump_json())
 
@@ -609,16 +603,25 @@ def test_workflow_execution_task_runs_the_generator_with_the_payload(
 
 
 def test_resume_execution_task_forwards_knowledge_retrieval(
-    monkeypatch: pytest.MonkeyPatch,
+    sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
 ) -> None:
-    resume = create_autospec(_resume_app_execution, spec_set=True)
-    monkeypatch.setattr(workflow_execute_task_module, "_resume_app_execution", resume)
-    payload = {"workflow_run_id": "workflow-run-id"}
+    calls: list[tuple[ResumeWorkflowPayload, KnowledgeRetriever, sessionmaker[Session], bool]] = []
 
-    workflow_execute_task_module.resume_app_execution.run(payload)
+    def resume(
+        payload: ResumeWorkflowPayload,
+        *,
+        knowledge_retrieval: KnowledgeRetriever,
+        session_maker: sessionmaker[Session],
+        reconcile_only: bool = False,
+    ) -> None:
+        calls.append((payload, knowledge_retrieval, session_maker, reconcile_only))
 
-    resume.assert_called_once_with(payload, knowledge_retrieval=knowledge_retrieval, reconcile_only=False)
+    payload: ResumeWorkflowPayload = {"workflow_run_id": "workflow-run-id"}
+
+    workflow_execute_task_module.resume_app_execution.run(payload, resume_executor=resume)
+
+    assert calls == [(payload, knowledge_retrieval, sqlite_session_factory, False)]
 
 
 @pytest.mark.parametrize(
@@ -1464,19 +1467,21 @@ def test_app_runner_streaming_success_publishes_response_with_run_context(
 
 def test_resume_app_execution_queries_message_by_conversation_and_workflow_run(
     monkeypatch: pytest.MonkeyPatch,
-    sqlite_engine: Engine,
     sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
 ) -> None:
     calls = _pause_run(
         monkeypatch,
-        sqlite_engine,
         sqlite_session_factory,
         _build_advanced_chat_generate_entity("conversation-id"),
         conversation_id="conversation-id",
     )
 
-    _resume_app_execution({"workflow_run_id": "run-id"}, knowledge_retrieval=knowledge_retrieval)
+    _resume_app_execution(
+        {"workflow_run_id": "run-id"},
+        knowledge_retrieval=knowledge_retrieval,
+        session_maker=sqlite_session_factory,
+    )
 
     _assert_run_claimed(sqlite_session_factory, claimed=True)
     assert [name for name, _ in calls] == ["clear", "chat"]
@@ -1492,13 +1497,10 @@ def test_resume_app_execution_queries_message_by_conversation_and_workflow_run(
 
 def test_resume_app_execution_propagates_pause_state_load_failure(
     monkeypatch: pytest.MonkeyPatch,
-    sqlite_engine: Engine,
     sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
 ) -> None:
-    calls = _pause_run(
-        monkeypatch, sqlite_engine, sqlite_session_factory, _build_workflow_generate_entity(stream=False)
-    )
+    calls = _pause_run(monkeypatch, sqlite_session_factory, _build_workflow_generate_entity(stream=False))
 
     def fail_load(_key: str) -> Never:
         raise OSError("pause storage unavailable")
@@ -1506,7 +1508,11 @@ def test_resume_app_execution_propagates_pause_state_load_failure(
     monkeypatch.setattr("repositories.sqlalchemy_api_workflow_run_repository.storage.load", fail_load)
 
     with pytest.raises(OSError, match="pause storage unavailable"):
-        _resume_app_execution({"workflow_run_id": "run-id"}, knowledge_retrieval=knowledge_retrieval)
+        _resume_app_execution(
+            {"workflow_run_id": "run-id"},
+            knowledge_retrieval=knowledge_retrieval,
+            session_maker=sqlite_session_factory,
+        )
 
     _assert_run_claimed(sqlite_session_factory, claimed=False)
     assert calls == []
@@ -1514,19 +1520,21 @@ def test_resume_app_execution_propagates_pause_state_load_failure(
 
 def test_resume_app_execution_abandons_advanced_chat_without_conversation_id(
     monkeypatch: pytest.MonkeyPatch,
-    sqlite_engine: Engine,
     sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
 ) -> None:
     """No attempt is starting, so nothing may claim the pause or clear the signals guarding this task."""
     calls = _pause_run(
         monkeypatch,
-        sqlite_engine,
         sqlite_session_factory,
         _build_advanced_chat_generate_entity(conversation_id=None),
     )
 
-    _resume_app_execution({"workflow_run_id": "run-id"}, knowledge_retrieval=knowledge_retrieval)
+    _resume_app_execution(
+        {"workflow_run_id": "run-id"},
+        knowledge_retrieval=knowledge_retrieval,
+        session_maker=sqlite_session_factory,
+    )
 
     _assert_run_claimed(sqlite_session_factory, claimed=False)
     assert calls == []
@@ -1534,7 +1542,6 @@ def test_resume_app_execution_abandons_advanced_chat_without_conversation_id(
 
 def test_resume_app_execution_clears_stale_cancellation_signals_before_resuming(
     monkeypatch: pytest.MonkeyPatch,
-    sqlite_engine: Engine,
     sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
 ) -> None:
@@ -1544,11 +1551,13 @@ def test_resume_app_execution_clears_stale_cancellation_signals_before_resuming(
     an earlier attempt of the same task aborted the resumed run, which then
     finished as "Stopped by user".
     """
-    calls = _pause_run(
-        monkeypatch, sqlite_engine, sqlite_session_factory, _build_workflow_generate_entity(stream=False)
-    )
+    calls = _pause_run(monkeypatch, sqlite_session_factory, _build_workflow_generate_entity(stream=False))
 
-    _resume_app_execution({"workflow_run_id": "run-id"}, knowledge_retrieval=knowledge_retrieval)
+    _resume_app_execution(
+        {"workflow_run_id": "run-id"},
+        knowledge_retrieval=knowledge_retrieval,
+        session_maker=sqlite_session_factory,
+    )
 
     _assert_run_claimed(sqlite_session_factory, claimed=True)
     # Clearing after the engine started would let it observe the stale abort first.
@@ -1578,7 +1587,6 @@ def test_resume_app_execution_clears_stale_cancellation_signals_before_resuming(
 @pytest.mark.usefixtures("trigger_execution_services")
 def test_resume_recovers_legacy_task_before_claiming_pause(
     monkeypatch: pytest.MonkeyPatch,
-    sqlite_engine: Engine,
     sqlite_session_factory: sessionmaker[Session],
     knowledge_retrieval: KnowledgeRetriever,
     entry_point: str,
@@ -1629,7 +1637,6 @@ def test_resume_recovers_legacy_task_before_claiming_pause(
     monkeypatch.setattr("repositories.sqlalchemy_api_workflow_run_repository.storage.delete", lambda _: None)
     repository = DifyAPISQLAlchemyWorkflowRunRepository(sqlite_session_factory)
     module = workflow_execute_task_module
-    monkeypatch.setattr(type(module.db), "engine", property(lambda _: sqlite_engine))
     monkeypatch.setattr(
         module.WorkflowRepositoryFactory, "create_api_workflow_run_repository", lambda *_args, **_kwargs: repository
     )
@@ -1675,9 +1682,17 @@ def test_resume_recovers_legacy_task_before_claiming_pause(
 
     if scenario == "invalid-filter":
         with pytest.raises(json.JSONDecodeError):
-            _resume_app_execution({"workflow_run_id": workflow_run_id}, knowledge_retrieval=knowledge_retrieval)
+            _resume_app_execution(
+                {"workflow_run_id": workflow_run_id},
+                knowledge_retrieval=knowledge_retrieval,
+                session_maker=sqlite_session_factory,
+            )
     else:
-        _resume_app_execution({"workflow_run_id": workflow_run_id}, knowledge_retrieval=knowledge_retrieval)
+        _resume_app_execution(
+            {"workflow_run_id": workflow_run_id},
+            knowledge_retrieval=knowledge_retrieval,
+            session_maker=sqlite_session_factory,
+        )
 
     with sqlite_session_factory() as session:
         persisted = session.get(WorkflowRun, workflow_run_id)
@@ -1877,8 +1892,6 @@ def test_resume_workflow_ignores_missing_old_pause_after_repause(
 
 @pytest.mark.parametrize("mode", [AppMode.WORKFLOW, AppMode.ADVANCED_CHAT])
 def test_service_api_personal_auth_resume_is_failed_without_running_nodes(
-    app: Flask,
-    sqlite_engine: Engine,
     sqlite_session_factory: sessionmaker[Session],
     response_publisher: _ResponsePublisher,
     monkeypatch: pytest.MonkeyPatch,
@@ -1915,11 +1928,14 @@ def test_service_api_personal_auth_resume_is_failed_without_running_nodes(
         tenant_id="tenant-id", app_id="app-id", app_mode=mode, workflow_id="wf-id"
     )
     state = _dump_resumption_context(entity).encode()
-    monkeypatch.setitem(workflow_execute_task_module.db._app_engines, app, {None: sqlite_engine})
     monkeypatch.setattr("repositories.sqlalchemy_api_workflow_run_repository.storage.load", lambda _key: state)
     monkeypatch.setattr("repositories.sqlalchemy_api_workflow_run_repository.storage.delete", lambda _key: None)
 
-    _resume_app_execution({"workflow_run_id": "run-id"}, knowledge_retrieval=make_knowledge_retriever())
+    _resume_app_execution(
+        {"workflow_run_id": "run-id"},
+        knowledge_retrieval=make_knowledge_retriever(),
+        session_maker=sqlite_session_factory,
+    )
 
     with sqlite_session_factory() as session:
         run = session.get_one(WorkflowRun, "run-id")
@@ -1930,16 +1946,18 @@ def test_service_api_personal_auth_resume_is_failed_without_running_nodes(
     event = json.loads(response_publisher.get_nowait())
     assert event["event"] == "workflow_finished"
     assert event["data"]["status"] == "failed"
-    _resume_app_execution({"workflow_run_id": "run-id"}, knowledge_retrieval=make_knowledge_retriever())
+    _resume_app_execution(
+        {"workflow_run_id": "run-id"},
+        knowledge_retrieval=make_knowledge_retriever(),
+        session_maker=sqlite_session_factory,
+    )
     assert response_publisher.empty()
 
 
 @pytest.mark.parametrize("stored_context", [False, True])
 def test_rejected_connection_resume_finishes_run_and_publishes_failure(
     stored_context: bool,
-    app: Flask,
     monkeypatch: pytest.MonkeyPatch,
-    sqlite_engine: Engine,
     sqlite_session_factory: sessionmaker[Session],
     response_publisher: _ResponsePublisher,
 ) -> None:
@@ -1954,7 +1972,6 @@ def test_rejected_connection_resume_finishes_run_and_publishes_failure(
         pause_model = WorkflowPause(workflow_id="wf-id", workflow_run_id="run-id", state_object_key="state")
         pause_model.id = "pause-id"
         session.add(pause_model)
-    monkeypatch.setitem(workflow_execute_task_module.db._app_engines, app, {None: sqlite_engine})
     entity = _build_workflow_generate_entity(stream=True)
     entity.user_id = "account-id"
     entity.app_config = WorkflowUIBasedAppConfig(
@@ -2002,7 +2019,11 @@ def test_rejected_connection_resume_finishes_run_and_publishes_failure(
     monkeypatch.setattr(workflow_execute_task_module, "_resume_workflow", unexpected_resume)
     # Storage cleanup failure must not hide the committed failure or prevent its terminal event.
     monkeypatch.setattr("repositories.sqlalchemy_api_workflow_run_repository.storage.delete", fail_cleanup)
-    _resume_app_execution({"workflow_run_id": "run-id"}, knowledge_retrieval=make_knowledge_retriever())
+    _resume_app_execution(
+        {"workflow_run_id": "run-id"},
+        knowledge_retrieval=make_knowledge_retriever(),
+        session_maker=sqlite_session_factory,
+    )
     assert validated == [expected_context]
     with sqlite_session_factory() as session:
         run = session.get(WorkflowRun, "run-id")
@@ -2014,5 +2035,61 @@ def test_rejected_connection_resume_finishes_run_and_publishes_failure(
     assert event["event"] == "workflow_finished"
     assert event["data"]["status"] == "failed"
     assert event["workflow_run_id"] == "run-id"
-    _resume_app_execution({"workflow_run_id": "run-id"}, knowledge_retrieval=make_knowledge_retriever())
+    _resume_app_execution(
+        {"workflow_run_id": "run-id"},
+        knowledge_retrieval=make_knowledge_retriever(),
+        session_maker=sqlite_session_factory,
+    )
     assert response_publisher.empty()
+
+
+@dataclass
+class _PoolEventCounts:
+    checkouts: int = 0
+    checkins: int = 0
+
+
+@contextmanager
+def _track_pool_events(engine: Engine) -> Generator[_PoolEventCounts]:
+    counts = _PoolEventCounts()
+
+    def on_checkout(
+        _dbapi_connection: DBAPIConnection,
+        _connection_record: ConnectionPoolEntry,
+        _connection_proxy: PoolProxiedConnection,
+    ) -> None:
+        counts.checkouts += 1
+
+    def on_checkin(
+        _dbapi_connection: DBAPIConnection | None,
+        _connection_record: ConnectionPoolEntry,
+    ) -> None:
+        counts.checkins += 1
+
+    event.listen(engine.pool, "checkout", on_checkout)
+    event.listen(engine.pool, "checkin", on_checkin)
+    try:
+        yield counts
+    finally:
+        event.remove(engine.pool, "checkout", on_checkout)
+        event.remove(engine.pool, "checkin", on_checkin)
+
+
+def test_resume_app_execution_uses_injected_session_maker_and_returns_connections(
+    sqlite_engine: Engine,
+    sqlite_session_factory: sessionmaker[Session],
+    unbound_session_factory: sessionmaker[Session],
+) -> None:
+    """_resume_app_execution must use only the injected session_maker and return all connections."""
+    assert unbound_session_factory is not sqlite_session_factory
+    _persist_resumption_models(sqlite_session_factory, workflow_run_id="run-no-pause")
+
+    with _track_pool_events(sqlite_engine) as pool_counts:
+        _resume_app_execution(
+            {"workflow_run_id": "run-no-pause"},
+            knowledge_retrieval=make_knowledge_retriever(),
+            session_maker=sqlite_session_factory,
+        )
+
+    assert pool_counts.checkouts >= 1
+    assert pool_counts.checkouts == pool_counts.checkins
