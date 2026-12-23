@@ -23,11 +23,15 @@ from core.mcp.client.streamable_client import (
     MCP_SESSION_ID,
     RequestContext,
     ResumptionError,
+    ServerToClientQueue,
     StreamableHTTPError,
     StreamableHTTPTransport,
     streamablehttp_client,
 )
+from core.mcp.error import MCPConnectionError
+from core.mcp.session.client_session import ClientSession
 from core.mcp.types import (
+    INTERNAL_ERROR,
     ClientMessageMetadata,
     ErrorData,
     JSONRPCError,
@@ -784,6 +788,21 @@ class TestHandleResumptionRequestNew:
 
         assert q.empty()
 
+    def test_premature_eof_enqueues_jsonrpc_error(self) -> None:
+        t = _new_transport()
+        q: ServerToClientQueue = queue.Queue()
+        response = httpx.Response(200, headers={"content-type": "text/event-stream"}, content="event: ping\n\n")
+
+        with httpx.Client(transport=httpx.MockTransport(lambda _request: response)) as client:
+            ctx = self._make_ctx(t, q, client, message=_make_request_msg("tools/list", req_id=42))
+            t._handle_resumption_request(ctx)
+
+        item = q.get_nowait()
+        assert isinstance(item, SessionMessage)
+        assert isinstance(item.message.root, JSONRPCError)
+        assert item.message.root.id == 42
+        assert item.message.root.error.code == INTERNAL_ERROR
+
 
 # ── _handle_post_request ──────────────────────────────────────────────────────
 
@@ -1061,6 +1080,34 @@ class TestHandleSseResponseNew:
         t._handle_sse_response(response, ctx)
 
         assert tokens == ["resume-token"]
+
+    @pytest.mark.parametrize(
+        ("sse_body", "expected_messages"),
+        [
+            ("", 1),
+            (
+                'event: ping\n\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\n\n',
+                2,
+            ),
+        ],
+    )
+    def test_premature_eof_enqueues_jsonrpc_error(
+        self, client: httpx.Client, sse_body: str, expected_messages: int
+    ) -> None:
+        t = _new_transport()
+        q: ServerToClientQueue = queue.Queue()
+        ctx = self._ctx(t, q, client)
+        response = httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse_body)
+
+        t._handle_sse_response(response, ctx)
+
+        items = [q.get_nowait() for _ in range(expected_messages)]
+        assert q.empty()
+        error_msg = items[-1]
+        assert isinstance(error_msg, SessionMessage)
+        assert isinstance(error_msg.message.root, JSONRPCError)
+        assert error_msg.message.root.id == 1
+        assert error_msg.message.root.error.code == INTERNAL_ERROR
 
 
 # ── _handle_unexpected_content_type ──────────────────────────────────────────
@@ -1426,6 +1473,27 @@ class TestStreamablehttpClientContextManagerNew:
         assert client.is_closed
         assert [request.method for request in requests] == ["POST", "DELETE"]
         assert requests[-1].headers[MCP_SESSION_ID] == "active-session"
+
+    @pytest.mark.timeout(3)
+    def test_premature_sse_eof_unblocks_client_session(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        http_client = httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _request: httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    content="event: ping\n\n",
+                )
+            )
+        )
+        monkeypatch.setattr(
+            "core.mcp.client.streamable_client.create_ssrf_proxy_mcp_http_client",
+            lambda **_kwargs: http_client,
+        )
+
+        with streamablehttp_client("http://test.example/mcp") as (read_stream, write_stream, _):
+            with ClientSession(read_stream, write_stream, read_timeout_seconds=timedelta(seconds=0.1)) as session:
+                with pytest.raises(MCPConnectionError, match="SSE response stream closed"):
+                    session.send_ping()
 
 
 # ── Exception hierarchy ───────────────────────────────────────────────────────
