@@ -1084,6 +1084,32 @@ class TestWeightRerankRunner:
         for doc in unfiltered:
             json.dumps(doc.metadata, allow_nan=False)
 
+    def test_weighted_rerank_zero_query_vector_preserves_keyword_only_score(
+        self,
+        weights_config,
+        mock_model_manager,
+        mock_cache_embedding,
+        mock_jieba_handler,
+    ):
+        """A zero-norm query vector must keep a finite keyword-only combined score."""
+        runner = WeightRerankRunner(tenant_id="tenant123", weights=weights_config)
+        mock_jieba_handler.return_value.extract_keywords.side_effect = [
+            ["python"],  # query
+            ["unrelated"],  # non-matching doc
+            ["python"],  # matching doc
+        ]
+        mock_cache_embedding.get_cached_query_embedding.return_value = [0.0, 0.0]
+
+        matching_doc = Document(page_content="python", metadata={"doc_id": "match"}, provider="dify", vector=[1.0, 0.0])
+        other_doc = Document(page_content="unrelated", metadata={"doc_id": "other"}, provider="dify", vector=[0.0, 1.0])
+
+        result = runner.run(query="python", documents=[other_doc, matching_doc], score_threshold=None)
+
+        assert [doc.metadata["doc_id"] for doc in result] == ["match", "other"]
+        assert result[0].metadata["score"] == pytest.approx(weights_config.keyword_setting.keyword_weight)
+        assert result[1].metadata["score"] == 0.0
+        assert all(math.isfinite(doc.metadata["score"]) for doc in result)
+
     @pytest.fixture
     def sample_documents_with_vectors(self):
         """Create sample documents with vector embeddings."""
