@@ -1,7 +1,32 @@
+import re
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
+
+_WEEKDAY_NAMES = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
+_LAST_WEEKDAY = re.compile(rf"([0-7]|{'|'.join(_WEEKDAY_NAMES)})L", re.IGNORECASE)
+
+
+def _to_croniter_expression(cron_expression: str) -> str:
+    """Rewrite last-weekday items such as ``5L`` or ``FRIL`` to croniter's ``L5``.
+
+    Only whole items in the day-of-week field of a 5-field expression are
+    rewritten. Anything else is returned unchanged for croniter to validate.
+    """
+    fields = cron_expression.split()
+    if len(fields) != 5:
+        return cron_expression
+
+    def rewrite(item: str) -> str:
+        match = _LAST_WEEKDAY.fullmatch(item)
+        if match is None:
+            return item
+        weekday = match[1].upper()
+        return f"L{_WEEKDAY_NAMES.index(weekday) if weekday in _WEEKDAY_NAMES else weekday}"
+
+    *other_fields, day_of_week = fields
+    return " ".join([*other_fields, ",".join(rewrite(item) for item in day_of_week.split(","))])
 
 
 def calculate_next_run_at(
@@ -25,7 +50,7 @@ def calculate_next_run_at(
         - Month abbreviations: JAN, FEB, MAR-JUN, JAN,JUN,DEC
         - Day abbreviations: MON, TUE, MON-FRI, SUN,WED,FRI
         - Predefined expressions: @daily, @weekly, @monthly, @yearly, @hourly
-        - Special characters: ? wildcard, L (last day), Sunday as 7
+        - Special characters: ? wildcard, L (last day), 5L or FRIL (last Friday), Sunday as 7
         - Standard 5-field format only (minute hour day month dayOfWeek)
     """
     # Validate cron expression format to match frontend behavior
@@ -47,7 +72,7 @@ def calculate_next_run_at(
         base_time = datetime.now(UTC)
 
     base_time_tz = base_time.astimezone(tz)
-    cron = croniter(cron_expression, base_time_tz)
+    cron = croniter(_to_croniter_expression(cron_expression), base_time_tz)
     next_run_tz = cron.get_next(datetime)
     next_run_utc = next_run_tz.astimezone(UTC)
 
