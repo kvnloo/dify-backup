@@ -20,6 +20,11 @@ A schedule trigger node SHALL default to visual mode, daily frequency at `12:00 
 - **WHEN** a cron schedule sets day-of-week to a weekday followed by `L`, such as `0 22 * * 5L`
 - **THEN** it runs on the last occurrence of that weekday in each month
 
+#### Scenario: Last weekday combines with other days
+
+- **WHEN** a cron schedule combines a last weekday with ordinary weekdays or a day of the month, such as `0 22 * * 1,5L` or `0 22 L * 5L`
+- **THEN** it runs on every day that matches any of them
+
 #### Scenario: Invalid schedule configuration fails before persisting or executing
 
 - **WHEN** a schedule node uses an unsupported mode or frequency, specifies cron mode without a cron expression, supplies a 6-field cron string without `@`, uses an invalid 12-hour time such as `"13:00 PM"`, or specifies an invalid timezone such as `"Mars/Phobos"`

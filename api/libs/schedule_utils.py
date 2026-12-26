@@ -8,25 +8,37 @@ _WEEKDAY_NAMES = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
 _LAST_WEEKDAY = re.compile(rf"([0-7]|{'|'.join(_WEEKDAY_NAMES)})L", re.IGNORECASE)
 
 
-def _to_croniter_expression(cron_expression: str) -> str:
-    """Rewrite last-weekday items such as ``5L`` or ``FRIL`` to croniter's ``L5``.
+def _split_last_weekdays(cron_expression: str) -> list[str]:
+    """Split an expression into croniter expressions that together cover its runs.
 
-    Only whole items in the day-of-week field of a 5-field expression are
-    rewritten. Anything else is returned unchanged for croniter to validate.
+    croniter spells ``5L`` or ``FRIL`` as ``L5`` and cannot combine it with ordinary
+    weekdays or a day of the month. Cron runs when any of those match, so the last
+    weekdays become one expression and the remaining days another. Expressions
+    without a last weekday, or that list ``*`` beside one, are returned unchanged for
+    croniter to validate.
     """
     fields = cron_expression.split()
     if len(fields) != 5:
-        return cron_expression
+        return [cron_expression]
 
-    def rewrite(item: str) -> str:
+    minute, hour, day_of_month, month, day_of_week = fields
+    last_weekdays: list[str] = []
+    weekdays: list[str] = []
+    for item in day_of_week.split(","):
         match = _LAST_WEEKDAY.fullmatch(item)
         if match is None:
-            return item
+            weekdays.append(item)
+            continue
         weekday = match[1].upper()
-        return f"L{_WEEKDAY_NAMES.index(weekday) if weekday in _WEEKDAY_NAMES else weekday}"
+        last_weekdays.append(f"L{_WEEKDAY_NAMES.index(weekday) if weekday in _WEEKDAY_NAMES else weekday}")
 
-    *other_fields, day_of_week = fields
-    return " ".join([*other_fields, ",".join(rewrite(item) for item in day_of_week.split(","))])
+    if not last_weekdays or "*" in weekdays:
+        return [cron_expression]
+
+    expressions = [f"{minute} {hour} * {month} {','.join(last_weekdays)}"]
+    if weekdays or day_of_month not in ("*", "?"):
+        expressions.append(f"{minute} {hour} {day_of_month} {month} {','.join(weekdays) if weekdays else '*'}")
+    return expressions
 
 
 def calculate_next_run_at(
@@ -72,11 +84,10 @@ def calculate_next_run_at(
         base_time = datetime.now(UTC)
 
     base_time_tz = base_time.astimezone(tz)
-    cron = croniter(_to_croniter_expression(cron_expression), base_time_tz)
-    next_run_tz = cron.get_next(datetime)
-    next_run_utc = next_run_tz.astimezone(UTC)
-
-    return next_run_utc
+    return min(
+        croniter(expression, base_time_tz).get_next(datetime).astimezone(UTC)
+        for expression in _split_last_weekdays(cron_expression)
+    )
 
 
 def convert_12h_to_24h(time_str: str) -> tuple[int, int]:
