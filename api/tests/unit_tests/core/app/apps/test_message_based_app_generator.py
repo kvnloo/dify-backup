@@ -34,7 +34,9 @@ from repositories.file.upload_file_repository import (
     lock_and_validate_owned_upload_files_in_session,
 )
 from services.errors.app_model_config import AppModelConfigBrokenError
+from services.errors.conversation import ConversationNotExistsError
 from services.errors.file import UploadFileReferenceNotFoundError
+from services.errors.message import MessageNotExistsError
 from services.file_adapters import build_upload_file_reclaimer
 from tests.helpers.unit.core.model_fixtures import make_model_config
 from tests.helpers.unit.model_factories import make_account, make_app, make_upload_file
@@ -380,3 +382,37 @@ class TestMessageBasedAppGeneratorExtras:
         generator = MessageBasedAppGenerator()
 
         assert generator._get_conversation_introduction(entity) == "Hello {name}"
+
+    def test_get_conversation_reads_the_persisted_row_through_the_session_factory(
+        self, sqlite_session: Session
+    ) -> None:
+        generator = MessageBasedAppGenerator()
+        conversation, _ = generator._init_generate_records(
+            _make_chat_generate_entity(_make_app_config(AppMode.CHAT)), session=sqlite_session
+        )
+        sqlite_session.commit()
+
+        loaded = generator._get_conversation(conversation.id)
+
+        assert loaded.id == conversation.id
+        assert loaded.app_id == conversation.app_id
+
+    def test_get_message_reads_the_persisted_row_through_the_session_factory(self, sqlite_session: Session) -> None:
+        generator = MessageBasedAppGenerator()
+        _, message = generator._init_generate_records(
+            _make_chat_generate_entity(_make_app_config(AppMode.CHAT)), session=sqlite_session
+        )
+        sqlite_session.commit()
+
+        loaded = generator._get_message(message.id)
+
+        assert loaded.id == message.id
+        assert loaded.conversation_id == message.conversation_id
+
+    def test_get_conversation_raises_when_missing(self) -> None:
+        with pytest.raises(ConversationNotExistsError):
+            MessageBasedAppGenerator()._get_conversation("missing-conversation")
+
+    def test_get_message_raises_when_missing(self) -> None:
+        with pytest.raises(MessageNotExistsError):
+            MessageBasedAppGenerator()._get_message("missing-message")

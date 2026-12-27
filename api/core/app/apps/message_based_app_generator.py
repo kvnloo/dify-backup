@@ -31,11 +31,11 @@ from core.app.entities.task_entities import (
 )
 from core.app.file_access import get_current_file_access_scope
 from core.app.task_pipeline.easy_ui_based_generate_task_pipeline import EasyUIBasedGenerateTaskPipeline
+from core.db.session_factory import session_factory
 from core.prompt.utils.prompt_template_parser import PromptTemplateParser
 from core.workflow.file_reference import resolve_file_record_id
 from enums.creator import CreatorUserRole
 from extensions.application_services.end_user_connections import initialize_conversation_connections
-from extensions.ext_database import db
 from extensions.ext_redis import get_pubsub_broadcast_channel
 from graphon.file import File, FileTransferMethod
 from libs.broadcast_channel.channel import SupportsPreparedSubscription, Topic
@@ -372,7 +372,7 @@ class MessageBasedAppGenerator(BaseAppGenerator):
         :param conversation_id: conversation id
         :return: conversation
         """
-        with Session(db.engine, expire_on_commit=False) as session:
+        with session_factory.create_session() as session:
             conversation = session.scalar(select(Conversation).where(Conversation.id == conversation_id))
 
         if not conversation:
@@ -386,7 +386,7 @@ class MessageBasedAppGenerator(BaseAppGenerator):
         :param message_id: message id
         :return: message
         """
-        with Session(db.engine, expire_on_commit=False) as session:
+        with session_factory.create_session() as session:
             message = session.scalar(select(Message).where(Message.id == message_id))
 
         if message is None:
