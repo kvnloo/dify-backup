@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from threading import Timer
@@ -72,7 +71,6 @@ from core.app.entities.task_entities import (
     StreamResponse,
 )
 from core.app.task_pipeline import easy_ui_based_generate_task_pipeline as pipeline_module
-from core.app.task_pipeline import message_cycle_manager as message_cycle_manager_module
 from core.app.task_pipeline.easy_ui_based_generate_task_pipeline import (
     EasyUIAppGenerateEntity,
     EasyUIBasedGenerateTaskPipeline,
@@ -235,13 +233,6 @@ def stored_message(sqlite_session: Session) -> _StoreMessage:
         sqlite_session.commit()
 
     return store
-
-
-@dataclass(frozen=True)
-class _SQLiteDb:
-    """Stand in for the Flask-SQLAlchemy extension, which unit tests do not register."""
-
-    engine: Engine
 
 
 @pytest.fixture(autouse=True)
@@ -456,11 +447,8 @@ class TestStreamEvents:
     def test_queue_events_become_client_events_in_order(
         self,
         sqlite_session: Session,
-        sqlite_engine: Engine,
         stored_message: _StoreMessage,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(message_cycle_manager_module, "db", _SQLiteDb(sqlite_engine))
         stored_message()
         generated_file = MessageFile(
             message_id="msg",

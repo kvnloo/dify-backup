@@ -52,13 +52,6 @@ from tests.helpers.unit.core.model_fixtures import make_model_config
 from tests.helpers.unit.model_factories import make_app, make_conversation, make_end_user
 
 
-@dataclass(frozen=True)
-class _SQLiteDb:
-    """Stand in for the Flask-SQLAlchemy extension, which unit tests do not register."""
-
-    engine: Engine
-
-
 class _SilentTraceEmitter:
     def emit(self, event: TraceEvent) -> None:
         raise AssertionError(f"Unexpected trace event: {event}")
@@ -618,10 +611,7 @@ class TestRetrieverResources:
 
 class TestMessageFileResponse:
     @pytest.fixture(autouse=True)
-    def database(
-        self, sqlite_engine: Engine, monkeypatch: pytest.MonkeyPatch, config_overrides: Callable[..., None]
-    ) -> None:
-        monkeypatch.setattr(message_cycle_manager_module, "db", _SQLiteDb(sqlite_engine))
+    def database(self, config_overrides: Callable[..., None]) -> None:
         config_overrides(FILES_URL="https://files.example.com")
 
     @pytest.mark.parametrize("scheme", ["http", "https"])
