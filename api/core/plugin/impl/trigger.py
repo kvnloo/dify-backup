@@ -4,7 +4,13 @@ from typing import Any
 
 from flask import Request
 
-from core.plugin.entities.plugin_daemon import CredentialType, PluginTriggerProviderEntity
+from core.plugin.entities.plugin_daemon import (
+    CredentialType,
+    PluginDaemonRawResponse,
+    PluginTriggerProviderEntity,
+    as_plugin_daemon_json_array,
+    as_plugin_daemon_json_object,
+)
 from core.plugin.entities.request import (
     TriggerDispatchResponse,
     TriggerInvokeEventResponse,
@@ -27,18 +33,16 @@ class PluginTriggerClient(BasePluginClient):
         Fetch trigger providers for the given tenant.
         """
 
-        def transformer(json_response: dict[str, Any]) -> dict[str, Any]:
-            providers = json_response.get("data")
-            if not isinstance(providers, list):
-                return json_response
-            for provider in providers:
-                if not isinstance(provider, dict):
+        def transformer(json_response: PluginDaemonRawResponse) -> PluginDaemonRawResponse:
+            """Precondition: validated envelope. Postcondition: enrich valid identities and skip malformed items."""
+            for provider_value in as_plugin_daemon_json_array(json_response.data):
+                if not isinstance(provider_value, dict):
                     continue
-                declaration = provider.get("declaration")
+                declaration = provider_value.get("declaration")
                 if not isinstance(declaration, dict):
                     continue
-                plugin_id = provider.get("plugin_id")
-                provider_name = provider.get("provider")
+                plugin_id = provider_value.get("plugin_id")
+                provider_name = provider_value.get("provider")
                 provider_id = (
                     f"{plugin_id}/{provider_name}"
                     if isinstance(plugin_id, str) and isinstance(provider_name, str)
@@ -48,7 +52,7 @@ class PluginTriggerClient(BasePluginClient):
                     declaration.get("events"),
                     provider_id,
                     item_kind="event",
-                    provider_hint=plugin_daemon_item_identity_hint(provider),
+                    provider_hint=plugin_daemon_item_identity_hint(provider_value),
                 )
 
             return json_response
@@ -75,11 +79,14 @@ class PluginTriggerClient(BasePluginClient):
         Fetch trigger provider for the given tenant and plugin.
         """
 
-        def transformer(json_response: dict[str, Any]) -> dict[str, Any]:
-            data = json_response.get("data")
-            if data:
-                for event in data.get("declaration", {}).get("events", []):
-                    event["identity"]["provider"] = str(provider_id)
+        def transformer(json_response: PluginDaemonRawResponse) -> PluginDaemonRawResponse:
+            """Precondition: validated envelope. Postcondition: enrich valid identities and return it."""
+            declaration = as_plugin_daemon_json_object(
+                as_plugin_daemon_json_object(json_response.data).get("declaration")
+            )
+            for event_value in as_plugin_daemon_json_array(declaration.get("events")):
+                event = as_plugin_daemon_json_object(event_value)
+                as_plugin_daemon_json_object(event.get("identity"))["provider"] = str(provider_id)
 
             return json_response
 
@@ -105,7 +112,7 @@ class PluginTriggerClient(BasePluginClient):
         user_id: str,
         provider: str,
         event_name: str,
-        credentials: Mapping[str, str],
+        credentials: Mapping[str, object],
         credential_type: CredentialType,
         request: Request,
         parameters: Mapping[str, Any],
@@ -116,7 +123,7 @@ class PluginTriggerClient(BasePluginClient):
         Invoke a trigger with the given parameters.
         """
         provider_id = TriggerProviderID(provider)
-        response: Generator[TriggerInvokeEventResponse, None, None] = self._request_with_plugin_daemon_response_stream(
+        response: Generator[TriggerInvokeEventResponse] = self._request_with_plugin_daemon_response_stream(
             method="POST",
             path=f"plugin/{tenant_id}/dispatch/trigger/invoke_event",
             type_=TriggerInvokeEventResponse,
@@ -145,13 +152,13 @@ class PluginTriggerClient(BasePluginClient):
         raise ValueError("No response received from plugin daemon for invoke trigger")
 
     def validate_provider_credentials(
-        self, tenant_id: str, user_id: str, provider: str, credentials: Mapping[str, str]
+        self, tenant_id: str, user_id: str, provider: str, credentials: Mapping[str, object]
     ) -> bool:
         """
         Validate the credentials of the trigger provider.
         """
         provider_id = TriggerProviderID(provider)
-        response: Generator[TriggerValidateProviderCredentialsResponse, None, None] = (
+        response: Generator[TriggerValidateProviderCredentialsResponse] = (
             self._request_with_plugin_daemon_response_stream(
                 method="POST",
                 path=f"plugin/{tenant_id}/dispatch/trigger/validate_credentials",
@@ -181,7 +188,7 @@ class PluginTriggerClient(BasePluginClient):
         provider: str,
         subscription: Mapping[str, Any],
         request: Request,
-        credentials: Mapping[str, str],
+        credentials: Mapping[str, object],
         credential_type: CredentialType,
     ) -> TriggerDispatchResponse:
         """
@@ -217,7 +224,7 @@ class PluginTriggerClient(BasePluginClient):
         tenant_id: str,
         user_id: str,
         provider: str,
-        credentials: Mapping[str, str],
+        credentials: Mapping[str, object],
         credential_type: CredentialType,
         endpoint: str,
         parameters: Mapping[str, Any],
@@ -226,7 +233,7 @@ class PluginTriggerClient(BasePluginClient):
         Subscribe to a trigger.
         """
         provider_id = TriggerProviderID(provider)
-        response: Generator[TriggerSubscriptionResponse, None, None] = self._request_with_plugin_daemon_response_stream(
+        response: Generator[TriggerSubscriptionResponse] = self._request_with_plugin_daemon_response_stream(
             method="POST",
             path=f"plugin/{tenant_id}/dispatch/trigger/subscribe",
             type_=TriggerSubscriptionResponse,
@@ -257,14 +264,14 @@ class PluginTriggerClient(BasePluginClient):
         user_id: str,
         provider: str,
         subscription: Subscription,
-        credentials: Mapping[str, str],
+        credentials: Mapping[str, object],
         credential_type: CredentialType,
     ) -> TriggerSubscriptionResponse:
         """
         Unsubscribe from a trigger.
         """
         provider_id = TriggerProviderID(provider)
-        response: Generator[TriggerSubscriptionResponse, None, None] = self._request_with_plugin_daemon_response_stream(
+        response: Generator[TriggerSubscriptionResponse] = self._request_with_plugin_daemon_response_stream(
             method="POST",
             path=f"plugin/{tenant_id}/dispatch/trigger/unsubscribe",
             type_=TriggerSubscriptionResponse,
@@ -294,14 +301,14 @@ class PluginTriggerClient(BasePluginClient):
         user_id: str,
         provider: str,
         subscription: Subscription,
-        credentials: Mapping[str, str],
+        credentials: Mapping[str, object],
         credential_type: CredentialType,
     ) -> TriggerSubscriptionResponse:
         """
         Refresh a trigger subscription.
         """
         provider_id = TriggerProviderID(provider)
-        response: Generator[TriggerSubscriptionResponse, None, None] = self._request_with_plugin_daemon_response_stream(
+        response: Generator[TriggerSubscriptionResponse] = self._request_with_plugin_daemon_response_stream(
             method="POST",
             path=f"plugin/{tenant_id}/dispatch/trigger/refresh",
             type_=TriggerSubscriptionResponse,
