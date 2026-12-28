@@ -7,10 +7,11 @@ from typing import Any, NotRequired, TypedDict
 
 from flask import Flask, current_app
 from sqlalchemy import select, tuple_
-from sqlalchemy.orm import Session, load_only, sessionmaker
+from sqlalchemy.orm import Session, load_only
 
 from configs import dify_config
 from core.app.file_access import DatabaseFileAccessController
+from core.db.session_factory import create_session, get_session_maker
 from core.model_manager import ModelManager
 from core.rag.data_post_processor.data_post_processor import DataPostProcessor
 from core.rag.datasource.keyword.keyword_factory import Keyword
@@ -21,7 +22,6 @@ from core.rag.index_processor.constant.query_type import QueryType
 from core.rag.models.document import Document
 from core.rag.rerank.rerank_type import RerankMode
 from core.rag.retrieval.retrieval_methods import RetrievalMethod
-from extensions.ext_database import db
 from extensions.otel import propagate_context, trace_span
 from graphon.model_runtime.entities.model_entities import ModelType
 from models.dataset import (
@@ -190,7 +190,7 @@ class RetrievalService:
             raise ValueError(";\n".join(exceptions))
 
         if target is not None:
-            with Session(db.engine) as readiness_session:
+            with create_session() as readiness_session:
                 verify_dataset_retrieval_target(readiness_session, target)
 
         for document in all_documents:
@@ -275,7 +275,7 @@ class RetrievalService:
 
     @classmethod
     def _get_dataset(cls, dataset_id: str) -> Dataset | None:
-        with Session(db.engine) as session:
+        with create_session() as session:
             return session.scalar(select(Dataset).where(Dataset.id == dataset_id).limit(1))
 
     @classmethod
@@ -298,7 +298,7 @@ class RetrievalService:
 
                 keyword = Keyword(dataset=dataset)
 
-                with Session(db.engine) as session:
+                with create_session() as session:
                     documents = keyword.search(
                         cls.escape_query_for_search(query),
                         session=session,
@@ -345,7 +345,7 @@ class RetrievalService:
                     return
 
                 query_file_key: str | None = None
-                with Session(db.engine) as session:
+                with create_session() as session:
                     vector_type = Vector.resolve_vector_type(
                         dataset,
                         session=session,
@@ -400,7 +400,7 @@ class RetrievalService:
                             reranking_model,
                             None,
                             False,
-                            session_factory=sessionmaker(bind=db.engine),
+                            session_factory=get_session_maker(),
                             dataset_document_filters={dataset.id: allowed_document_ids_filter},
                         )
                         if dataset.is_multimodal:
@@ -462,7 +462,7 @@ class RetrievalService:
                 if not dataset:
                     raise ValueError("dataset not found")
 
-                with Session(db.engine) as session:
+                with create_session() as session:
                     vector_type = Vector.resolve_vector_type(
                         dataset,
                         session=session,
@@ -487,7 +487,7 @@ class RetrievalService:
                             reranking_model,
                             None,
                             False,
-                            session_factory=sessionmaker(bind=db.engine),
+                            session_factory=get_session_maker(),
                             dataset_document_filters={dataset.id: allowed_document_ids_filter},
                         )
                         all_documents.extend(
@@ -1012,7 +1012,7 @@ class RetrievalService:
                     reranking_model,
                     weights,
                     False,
-                    session_factory=sessionmaker(bind=db.engine),
+                    session_factory=get_session_maker(),
                     dataset_document_filters={dataset.id: allowed_document_ids_filter},
                 )
                 all_documents_item = data_post_processor.invoke(

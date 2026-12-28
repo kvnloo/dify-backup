@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import MagicMock, Mock, PropertyMock, patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -201,10 +201,7 @@ class TestRetrievalServiceInternals:
         return app
 
     @pytest.fixture
-    def vector_engine(self, mocker: MockerFixture, sqlite_engine: Engine) -> Engine:
-        mocker.patch.object(
-            type(retrieval_service_module.db), "engine", new_callable=PropertyMock, return_value=sqlite_engine
-        )
+    def vector_engine(self, sqlite_engine: Engine) -> Engine:
         return sqlite_engine
 
     def test_retrieve_with_attachment_ids_only(self, monkeypatch: pytest.MonkeyPatch, internal_dataset):
@@ -488,13 +485,10 @@ class TestRetrievalServiceInternals:
                 query="query",
             )
 
-    def test_get_dataset_queries_by_id(self, mocker: MockerFixture, sqlite_session: Session, sqlite_engine: Engine):
+    def test_get_dataset_queries_by_id(self, sqlite_session: Session, sqlite_engine: Engine):
         expected_dataset = _dataset(dataset_id="dataset-123")
         sqlite_session.add(expected_dataset)
         sqlite_session.commit()
-        mocker.patch.object(
-            type(retrieval_service_module.db), "engine", new_callable=PropertyMock, return_value=sqlite_engine
-        )
 
         result = RetrievalService._get_dataset("dataset-123")
 
