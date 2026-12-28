@@ -393,17 +393,11 @@ class EasyUIBasedGenerateTaskPipeline(BasedGenerateTaskPipeline[EasyUIAppGenerat
                             completed_chat_message = saved_message
                         session.commit()
                     if completed_chat_message is not None:
-                        message_was_created.send(
-                            completed_chat_message,
-                            application_generate_entity=self._application_generate_entity,
-                        )
+                        self._notify_message_created(completed_chat_message)
                     if stopped_agent_message is not None:
                         # Provider/billing subscribers may perform external I/O.
                         # Release the stop-save row lock before notifying them.
-                        message_was_created.send(
-                            stopped_agent_message,
-                            application_generate_entity=self._application_generate_entity,
-                        )
+                        self._notify_message_created(stopped_agent_message)
                     else:
                         # The Agent worker reports a stopped Agent run's terminal itself.
                         self._emit_message_trace()
@@ -579,8 +573,20 @@ class EasyUIBasedGenerateTaskPipeline(BasedGenerateTaskPipeline[EasyUIAppGenerat
             message_was_created.send(
                 message,
                 application_generate_entity=self._application_generate_entity,
+                session=session,
             )
         return message
+
+    def _notify_message_created(self, message: Message) -> None:
+        """Notify post-commit subscribers in a short session they do not share with the save."""
+        with session_factory.create_session() as session:
+            message_was_created.send(
+                message,
+                application_generate_entity=self._application_generate_entity,
+                session=session,
+            )
+            if session.in_transaction():
+                session.commit()
 
     def _emit_message_trace(self) -> None:
         """Report the finished message once its records are committed."""

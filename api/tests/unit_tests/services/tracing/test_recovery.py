@@ -519,7 +519,7 @@ def save_agent_stop(
 ) -> list[TraceEvent]:
     """Run the real consumer save against the owned SQL rows; returns the trace events it emitted."""
 
-    def send(message: Message, *, application_generate_entity: ChatAppGenerateEntity) -> None:
+    def send(message: Message, *, application_generate_entity: ChatAppGenerateEntity, **_kwargs) -> None:
         if notify is not None:
             notify(message, application_generate_entity)
 
