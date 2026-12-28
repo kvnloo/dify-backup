@@ -1,5 +1,13 @@
 import type { SkillDetailResponse } from '@dify/contracts/api/console/workspaces/types.gen'
-import { act, configure, getConfig, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  configure,
+  fireEvent,
+  getConfig,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { createHttpError } from '@/service/http-error'
@@ -8,6 +16,7 @@ import {
   createFileTabSkillDetail,
   createSkillDetail,
   createSkillVersion,
+  detailNavigation,
   getFileTreeButton,
   getMocks,
   getSourceEditor,
@@ -71,7 +80,7 @@ describe('SkillDetailPage metadata', () => {
       }),
     )
     expect(
-      await screen.findByRole('combobox', { name: 'common.tag.selectorPlaceholder' }),
+      await screen.findByRole('searchbox', { name: 'common.tag.selectorPlaceholder' }),
     ).toHaveFocus()
     await user.click(screen.getByRole('option', { name: 'Search' }))
 
@@ -153,7 +162,7 @@ describe('SkillDetailPage metadata', () => {
       }),
     )
     await user.type(
-      await screen.findByRole('combobox', {
+      await screen.findByRole('searchbox', {
         name: 'common.tag.selectorPlaceholder',
       }),
       'BrandNew',
@@ -241,7 +250,11 @@ describe('SkillDetailPage metadata', () => {
       resolveMutation(nextDetail)
     })
 
-    expect(await screen.findByText('Search')).toBeInTheDocument()
+    expect(
+      await within(
+        screen.getByRole('region', { name: /skillManagement\.detail\.fileCount/ }),
+      ).findByText('Search'),
+    ).toBeInTheDocument()
     expect(addTagButton).toBeEnabled()
   })
 
@@ -396,10 +409,17 @@ describe('SkillDetailPage metadata', () => {
         name: 'skill.skillManagement.detail.markdownSourceMode',
       }),
     )
-    await user.type(getSourceEditor(), '\nSaved before the tag change')
-    await waitFor(() => expect(mocks.saveDraftFileMutationFn).toHaveBeenCalledOnce(), {
-      timeout: 2500,
-    })
+    const sourceEditor = getSourceEditor()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.change(sourceEditor, {
+        target: { value: `${sourceEditor.value}\nSaved before the tag change` },
+      })
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(mocks.saveDraftFileMutationFn).toHaveBeenCalledOnce()
 
     await user.click(
       screen.getByRole('button', {
@@ -538,7 +558,7 @@ describe('SkillDetailPage metadata', () => {
           expect.anything(),
         )
       })
-      expect(mocks.routerPush).toHaveBeenCalledWith('/skills/copied-skill?rename=true')
+      expect(detailNavigation.router.push).toHaveBeenCalledWith('/skills/copied-skill?rename=true')
     },
   )
 
@@ -557,7 +577,7 @@ describe('SkillDetailPage metadata', () => {
     await waitFor(() => {
       expect(mocks.toastError).toHaveBeenCalledWith('Duplicate failed')
     })
-    expect(mocks.routerPush).not.toHaveBeenCalled()
+    expect(detailNavigation.router.push).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'common.operation.rename' })).toHaveTextContent(
       'Untitled skill',
     )
@@ -707,7 +727,7 @@ describe('SkillDetailPage metadata', () => {
         },
         expect.anything(),
       )
-      expect(mocks.routerPush).toHaveBeenCalledWith('/skills')
+      expect(detailNavigation.router.push).toHaveBeenCalledWith('/skills')
     })
   })
 
@@ -1036,33 +1056,33 @@ describe('SkillDetailPage metadata', () => {
   })
 
   it('saves edits made directly in the manifest name and description fields', async () => {
-    const user = userEvent.setup()
     renderSkillDetailPage()
 
     const nameInput = await screen.findByDisplayValue('github-actions-failure-debugging')
-    await user.clear(nameInput)
-    await user.type(nameInput, 'customer-issue-triage')
     const descriptionInput = screen.getByDisplayValue(
       'Guide for debugging failing GitHub Actions workflows.',
     )
-    await user.clear(descriptionInput)
-    await user.type(descriptionInput, 'Classify support issues by severity.')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.change(nameInput, { target: { value: 'customer-issue-triage' } })
+      fireEvent.change(descriptionInput, {
+        target: { value: 'Classify support issues by severity.' },
+      })
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+    } finally {
+      vi.useRealTimers()
+    }
 
-    await waitFor(
-      () => {
-        expect(mocks.saveDraftFileMutationFn).toHaveBeenCalledWith(
-          expect.objectContaining({
-            body: expect.objectContaining({
-              content: expect.stringMatching(
-                /name: customer-issue-triage[\s\S]*description: Classify support issues by severity\./,
-              ),
-              path: 'SKILL.md',
-            }),
-          }),
-          expect.anything(),
-        )
-      },
-      { timeout: 2500 },
+    expect(mocks.saveDraftFileMutationFn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          content: expect.stringMatching(
+            /name: customer-issue-triage[\s\S]*description: Classify support issues by severity\./,
+          ),
+          path: 'SKILL.md',
+        }),
+      }),
+      expect.anything(),
     )
   })
 

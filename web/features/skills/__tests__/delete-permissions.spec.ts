@@ -1,7 +1,8 @@
 import { act, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { seedAccountProfileQuery } from '@/test/console/account-profile'
-import { renderHookWithConsoleQuery, seedSystemFeatures } from '@/test/console/query-data'
+import { seedSystemFeatures } from '@/test/console/query-data'
+import { renderHookWithConsoleQuery } from '@/test/console/render'
 import { seedWorkspacePermissionsQuery } from '@/test/console/workspace-permissions'
 import { useSkillPermissions } from '../permissions'
 
